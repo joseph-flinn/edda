@@ -101,6 +101,10 @@ pub struct Error {
     pub hint: Option<String>,
     #[source]
     pub source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    /// Extra JSON a failing command reports beside the envelope, merged in by
+    /// [`crate::output::error_envelope`]. It never changes `Display`, the code or the
+    /// exit code, and a command with nothing extra leaves it `None`.
+    pub payload: Option<Value>,
 }
 
 /// Result alias for everything that can fail with an [`ErrorCode`].
@@ -113,6 +117,7 @@ impl Error {
             message: message.into(),
             hint: None,
             source: None,
+            payload: None,
         }
     }
 
@@ -126,6 +131,14 @@ impl Error {
     pub fn with_source(self, source: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self {
             source: Some(Box::new(source)),
+            ..self
+        }
+    }
+    /// [`Error::payload`] set on an error that has a report to hand to a machine
+    /// consumer even though it failed.
+    pub fn with_payload(self, payload: Value) -> Self {
+        Self {
+            payload: Some(payload),
             ..self
         }
     }
@@ -309,5 +322,30 @@ mod tests {
             "boom"
         );
         assert_eq!(converted.to_string(), "boom");
+    }
+    #[test]
+    fn a_payload_is_extra_json_that_to_json_leaves_alone() {
+        assert!(Error::new(E_DRIFT, "x").payload.is_none());
+        assert!(Error::with_hint(E_DRIFT, "x", "h").payload.is_none());
+        let carried =
+            Error::with_hint(E_DRIFT, "x", "h").with_payload(json!({"drift": ["0004_dropped"]}));
+        assert_eq!(carried.payload, Some(json!({"drift": ["0004_dropped"]})));
+        // `to_json` stays the plain Req 41 object; merging is `output::error_envelope`.
+        assert_eq!(
+            carried.to_json(),
+            json!({"ok": false, "error": {"code": "E_DRIFT", "message": "x", "hint": "h"}})
+        );
+    }
+    #[test]
+    fn a_payload_leaves_display_and_the_exit_code_alone() {
+        let message = "drift: applied but missing locally: 0004_dropped";
+        let plain = Error::with_hint(E_DRIFT, message, "restore the missing files");
+        let carried = Error::with_hint(E_DRIFT, message, "restore the missing files")
+            .with_payload(json!({"drift": [{"name": "0004_dropped"}]}));
+        assert_eq!(carried.to_string(), plain.to_string());
+        assert_eq!(carried.code, plain.code);
+        assert_eq!(carried.hint, plain.hint);
+        assert_eq!(ExitCode::from(&carried).as_i32(), 7);
+        assert_eq!(ExitCode::from(&carried), ExitCode::from(&plain));
     }
 }
