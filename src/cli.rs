@@ -1,0 +1,324 @@
+//! Command-line entry point: argument parsing and dispatch.
+//!
+//! Parsing has no behaviour behind it: usage errors are decided here, before
+//! `edda.yaml` is read or a connection is opened (Req 29, A20), and every clap
+//! parser failure is mapped through [`ErrorCode::E_USAGE`] so `edda` — not clap's
+//! own exit path — chooses the exit code (Req 26).
+
+use std::ffi::OsString;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::commands;
+use crate::config::Backend;
+use crate::error::{Error, ErrorCode, Result};
+
+/// A database backend named with `create -d`.
+///
+/// Mirrors [`crate::config::Backend`]; kept separate because the flag only names
+/// a template (Design 3.a) while the config type carries connection settings.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+#[value(rename_all = "lower")]
+pub enum BackendFlag {
+    Sqlite,
+    Postgres,
+    D1,
+}
+
+impl From<BackendFlag> for Backend {
+    fn from(flag: BackendFlag) -> Self {
+        match flag {
+            BackendFlag::Sqlite => Backend::Sqlite,
+            BackendFlag::Postgres => Backend::Postgres,
+            BackendFlag::D1 => Backend::D1,
+        }
+    }
+}
+
+/// Top level of the `edda` CLI.
+#[derive(Parser, Debug)]
+#[command(
+    name = "edda",
+    about = "A database migrator that supports evolutionary database design.",
+    version
+)]
+pub struct Cli {
+    /// Emit machine-readable JSON instead of human-readable output (A21).
+    #[arg(long, global = true)]
+    pub json: bool,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// Every command `edda` accepts (Req 2, Design 1-7).
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Set up the migration folders, edda.yaml and the migrations table script
+    Init(InitArgs),
+    /// Create a templated migration
+    Create(CreateArgs),
+    /// Apply the pending migrations and transition migrations
+    Apply(ApplyArgs),
+    /// Move the transition and finalization migrations of an index into migrations
+    Finalize(FinalizeArgs),
+    /// List the local migrations across the three folders
+    List,
+    /// Compare the local migrations with the migrations table
+    Status(StatusArgs),
+    /// Print the version of this binary
+    Version,
+}
+
+#[derive(Args, Debug)]
+pub struct InitArgs {
+    /// Directory that holds the migrations; overrides `dir` in edda.yaml
+    #[arg(long)]
+    pub dir: Option<std::path::PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct CreateArgs {
+    /// Name of the migration, without index or extension
+    pub name: Option<String>,
+
+    /// Migration template to use; overrides the configured backend
+    #[arg(short = 'd', long, value_enum)]
+    pub backend: Option<BackendFlag>,
+
+    /// Also create the matching finalization migration
+    #[arg(short = 'f', long)]
+    pub include_finalization_migration: bool,
+
+    /// Also create the matching transition migration (Req: Design 3.d)
+    #[arg(short = 't', long, requires = "include_finalization_migration")]
+    pub include_transition_migration: bool,
+
+    /// Mark the created files to run outside a transaction
+    #[arg(long)]
+    pub no_transaction: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ApplyArgs {
+    /// Print the plan without touching the database
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FinalizeArgs {
+    /// Index of the migration to finalize
+    pub id: String,
+}
+
+#[derive(Args, Debug)]
+pub struct StatusArgs {
+    /// Fail when migrations or transitions are queued
+    #[arg(long)]
+    pub fail_on_pending: bool,
+}
+
+/// Parse the real argv and run the command it names.
+pub fn run() -> Result<()> {
+    run_from(std::env::args_os())
+}
+
+/// Parse `args` (argv, starting with the program name) and run the command it names.
+///
+/// `--help`/`--version` render to stdout and succeed without dispatching (Req 28);
+/// any other clap failure is a usage error, raised before anything reads config
+/// or opens a connection (Req 29, A20).
+pub fn run_from<I, T>(args: I) -> Result<()>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(err) if err.use_stderr() => return Err(usage_error(err)),
+        Err(err) => {
+            print!("{err}");
+            return Ok(());
+        }
+    };
+
+    dispatch(&cli)
+}
+
+/// clap's own parser failures are usage errors: `edda` picks the exit code, clap
+/// never gets to call `exit` (Req 26, Design 9).
+fn usage_error(err: clap::Error) -> Error {
+    Error::new(ErrorCode::E_USAGE, err.to_string())
+}
+
+/// Send a parsed command to its implementation, passing the `--json` flag from A21.
+pub fn dispatch(cli: &Cli) -> Result<()> {
+    match &cli.command {
+        Command::Init(args) => commands::init(args, cli.json),
+        Command::Create(args) => commands::create(args, cli.json),
+        Command::Apply(args) => commands::apply(args, cli.json),
+        Command::Finalize(args) => commands::finalize(args, cli.json),
+        Command::List => commands::list(cli.json),
+        Command::Status(args) => commands::status(args, cli.json),
+        Command::Version => commands::version(cli.json),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(argv: &[&str]) -> Cli {
+        Cli::try_parse_from(argv)
+            .unwrap_or_else(|err| panic!("`edda {}` failed: {err}", argv[1..].join(" ")))
+    }
+
+    /// Runs the real entry point so the assertion covers clap routing, not just
+    /// the parser: a stub command would fail with `E_ERROR`, usage with `E_USAGE`.
+    fn run_failure(argv: &[&str]) -> Error {
+        match run_from(argv) {
+            Ok(()) => panic!(
+                "`edda {}` ran, but should be a usage error",
+                argv[1..].join(" ")
+            ),
+            Err(err) => err,
+        }
+    }
+
+    #[test]
+    fn every_subcommand_parses() {
+        assert!(matches!(
+            parsed(&["edda", "init", "--dir", "db/migrations"]).command,
+            Command::Init(InitArgs {
+                dir: Some(dir)
+            }) if dir == std::path::Path::new("db/migrations")
+        ));
+        assert!(matches!(parsed(&["edda", "list"]).command, Command::List));
+        assert!(matches!(
+            parsed(&["edda", "version"]).command,
+            Command::Version
+        ));
+        assert!(matches!(
+            parsed(&["edda", "finalize", "0007"]).command,
+            Command::Finalize(FinalizeArgs { id }) if id == "0007"
+        ));
+
+        let Command::Apply(apply) = parsed(&["edda", "apply", "--dry-run"]).command else {
+            panic!("expected apply");
+        };
+        assert!(apply.dry_run);
+
+        let Command::Status(status) = parsed(&["edda", "status", "--fail-on-pending"]).command
+        else {
+            panic!("expected status");
+        };
+        assert!(status.fail_on_pending);
+
+        let Command::Create(create) = parsed(&[
+            "edda",
+            "create",
+            "add_orders",
+            "-d",
+            "postgres",
+            "-f",
+            "-t",
+            "--no-transaction",
+        ])
+        .command
+        else {
+            panic!("expected create");
+        };
+        assert_eq!(create.name.as_deref(), Some("add_orders"));
+        assert_eq!(create.backend, Some(BackendFlag::Postgres));
+        assert!(create.include_finalization_migration);
+        assert!(create.include_transition_migration);
+        assert!(create.no_transaction);
+    }
+
+    #[test]
+    fn create_flags_default_to_off() {
+        let Command::Create(create) = parsed(&["edda", "create"]).command else {
+            panic!("expected create");
+        };
+
+        assert_eq!(create.name, None);
+        assert_eq!(create.backend, None);
+        assert!(!create.include_finalization_migration);
+        assert!(!create.include_transition_migration);
+        assert!(!create.no_transaction);
+    }
+
+    #[test]
+    fn json_is_accepted_by_every_subcommand() {
+        for argv in [
+            &["edda", "--json", "version"][..],
+            &["edda", "init", "--json"][..],
+            &["edda", "create", "--json"][..],
+            &["edda", "apply", "--json"][..],
+            &["edda", "finalize", "1", "--json"][..],
+            &["edda", "list", "--json"][..],
+            &["edda", "status", "--json"][..],
+        ] {
+            assert!(
+                parsed(argv).json,
+                "`edda {}` lost --json",
+                argv[1..].join(" ")
+            );
+        }
+    }
+
+    #[test]
+    fn usage_errors_map_to_e_usage() {
+        for argv in [
+            vec!["edda"],
+            vec!["edda", "bogus"],
+            vec!["edda", "apply", "--bogus-flag"],
+            vec!["edda", "finalize"],
+            vec!["edda", "create", "-d", "mysql"],
+            vec!["edda", "create", "-t"],
+        ] {
+            let err = run_failure(&argv);
+            assert_eq!(err.code, ErrorCode::E_USAGE, "`edda {}`", argv.join(" "));
+            assert_eq!(err.code.as_i32(), 2);
+        }
+    }
+
+    #[test]
+    fn transition_migration_requires_finalization() {
+        let err = run_failure(&["edda", "create", "-t"]);
+        assert!(
+            err.message.contains("include-finalization-migration"),
+            "message should name the missing flag, got: {}",
+            err.message
+        );
+
+        let Command::Create(create) = parsed(&["edda", "create", "-f", "-t"]).command else {
+            panic!("expected create");
+        };
+        assert!(create.include_transition_migration);
+    }
+
+    #[test]
+    fn help_and_version_exit_zero() {
+        for argv in [
+            &["edda", "--help"][..],
+            &["edda", "-h"][..],
+            &["edda", "apply", "--help"][..],
+            &["edda", "--version"][..],
+        ] {
+            assert!(
+                run_from(argv).is_ok(),
+                "`edda {}` should render and succeed",
+                argv[1..].join(" ")
+            );
+        }
+    }
+
+    #[test]
+    fn backend_flag_maps_to_config_backend() {
+        assert_eq!(Backend::from(BackendFlag::Sqlite), Backend::Sqlite);
+        assert_eq!(Backend::from(BackendFlag::Postgres), Backend::Postgres);
+        assert_eq!(Backend::from(BackendFlag::D1), Backend::D1);
+    }
+}
