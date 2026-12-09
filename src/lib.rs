@@ -8,3 +8,6 @@ pub mod error;
 pub mod migration;
 pub mod output;
 pub mod plan;
+pub mod signal;
+pub mod template;
+pub mod timestamp;

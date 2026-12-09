@@ -7,6 +7,15 @@ edition = "2024"
 name = "edda"
 path = "src/main.rs"
 
+# E2E suite (Req 7, 8, 15): its own test target so it can run apart from the unit tests
+# (`cargo test --test e2e_sqlite`). SQLite only — Postgres and D1 are `[future]` backends
+# (Req 5/6, A10), so their suites arrive with their backends (Tech Note 4/5).
+# Scenarios live in tests/e2e/, so adding one never touches this manifest.
+[[test]]
+name = "e2e_sqlite"
+path = "tests/e2e_sqlite.rs"
+harness = true
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -14,6 +23,7 @@ serde_json = "1"
 serde_yaml_ng = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 thiserror = "2"
+ctrlc = "3.5.4"
 
 [dev-dependencies]
 tempfile = "3"
