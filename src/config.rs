@@ -10,8 +10,13 @@ use std::path::{Component, Path, PathBuf};
 /// Schema version written to `edda.yaml` and required when it is read.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Name of the config file, looked up in the directory the command runs in.
+pub const CONFIG_FILE: &str = "edda.yaml";
+
 const DEFAULT_DIR: &str = ".";
-const DEFAULT_MIGRATION_TABLE: &str = "edda_migrations";
+/// The default migrations table (Req 19). The one place its name is spelled: backends
+/// take it from here rather than repeating a copy that can drift.
+pub const DEFAULT_MIGRATION_TABLE: &str = "edda_migrations";
 const DEFAULT_SQLITE_PATH: &str = "./dev.db";
 const DEFAULT_POSTGRES_URL_ENV: &str = "EDDA_DATABASE_URL";
 const DEFAULT_D1_DEV_SUFFIX: &str = "-dev";
@@ -21,6 +26,15 @@ pub const MIGRATIONS_FOLDER: &str = "migrations";
 pub const TRANSITION_FOLDER: &str = "transition_migrations";
 pub const FINALIZATION_FOLDER: &str = "finalization_migrations";
 
+/// What `Config::write_default` did with an `edda.yaml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// The file was written.
+    Created,
+    /// A valid file was already there, so it was left byte for byte (A15).
+    LeftUnchanged,
+}
+
 /// Database backend named by `database.backend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +43,17 @@ pub enum Backend {
     Sqlite,
     Postgres,
     D1,
+}
+
+impl Backend {
+    /// The name of this backend in `edda.yaml`, on `-d` and in error messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Sqlite => "sqlite",
+            Backend::Postgres => "postgres",
+            Backend::D1 => "d1",
+        }
+    }
 }
 
 /// Everything `edda.yaml` can configure.
@@ -144,6 +169,60 @@ impl Config {
         }
     }
 
+    /// Writes [`Config::default_for_dir`] to `path`, never overwriting (A15).
+    ///
+    /// The project directory is the folder holding `edda.yaml` (A5). An existing
+    /// file that parses and validates is left untouched; an existing file that
+    /// does not is an `E_CONFIG` error and is still left untouched, because
+    /// `edda` never repairs a config the user may have been editing.
+    pub fn write_default(path: &Path) -> Result<WriteOutcome> {
+        if path.exists() {
+            Config::load(path)?;
+            return Ok(WriteOutcome::LeftUnchanged);
+        }
+
+        let project_dir = path.parent().unwrap_or(Path::new("."));
+        let yaml = Config::default_for_dir(project_dir).to_yaml_string();
+        std::fs::write(path, yaml).map_err(|source| Error::io(path.display(), source))?;
+        Ok(WriteOutcome::Created)
+    }
+
+    /// This config as `edda.yaml` text: schema key order, two-space indent and
+    /// one trailing newline.
+    ///
+    /// Written directly rather than with `serde_yaml_ng::to_string`, whose
+    /// emitter writes `account_id: ''` and an unquoted `dev_suffix: -dev` where
+    /// Tech Note 6 documents the double-quoted forms.
+    pub fn to_yaml_string(&self) -> String {
+        let db = &self.database;
+
+        format!(
+            r#"edda: {edda}
+dir: {dir}
+migration_table: {migration_table}
+database:
+  backend: {backend}
+  sqlite:
+    path: {sqlite_path}
+  postgres:
+    url_env: {postgres_url_env}
+  d1:
+    account_id: {d1_account_id}
+    database_name: {d1_database_name}
+    dev_suffix: {d1_dev_suffix}
+"#,
+            edda = self.edda,
+            dir = yaml_scalar(&self.dir),
+            migration_table = yaml_scalar(&self.migration_table),
+            backend = db.backend.name(),
+            sqlite_path = yaml_scalar(&db.sqlite.path),
+            postgres_url_env = yaml_scalar(&db.postgres.url_env),
+            d1_account_id = yaml_scalar(&db.d1.account_id),
+            d1_database_name = yaml_scalar(&db.d1.database_name),
+            d1_dev_suffix = yaml_scalar(&db.d1.dev_suffix),
+        )
+    }
+
     /// Folder holding plain migrations, relative to the project root.
     pub fn migrations_dir(&self, root: &Path) -> PathBuf {
         self.folder_in_dir(root, MIGRATIONS_FOLDER)
@@ -168,6 +247,25 @@ impl Config {
         self.database.backend
     }
 
+    /// The configured SQLite file, resolved against the project root (A5). The one
+    /// place that turns `database.sqlite.path` into a path, so commands cannot drift.
+    pub fn database_path(&self, root: &Path) -> std::path::PathBuf {
+        root.join(&self.database.sqlite.path)
+    }
+
+    /// This config as a command with `-d <backend>` sees it (Design 3.e).
+    ///
+    /// No validation of the swapped-in value: the file was validated as itself, and
+    /// a `-d` value the project has no block for still has to reach the supported
+    /// backend check, which decides 9 before anything reads a connection string (A18).
+    pub fn with_backend_override(&self, backend: Option<Backend>) -> Config {
+        let mut overridden = self.clone();
+        if let Some(backend) = backend {
+            overridden.database.backend = backend;
+        }
+        overridden
+    }
+
     fn read_and_parse(path: &Path) -> Result<Config> {
         let text = std::fs::read_to_string(path).map_err(|source| read_error(path, source))?;
         let document: serde_yaml_ng::Value =
@@ -183,9 +281,15 @@ impl Config {
     }
 
     fn check_dir(&self) -> Result<()> {
+        Self::check_dir_value(&self.dir)
+    }
+
+    /// The Req 30 rules for a `dir` value, shared by `edda.yaml` validation and
+    /// `edda init --dir`, which supplies one before any config exists.
+    pub fn check_dir_value(dir: &str) -> Result<()> {
         const FIX: &str = "a directory inside the project root, e.g. `.`";
-        let path = Path::new(&self.dir);
-        let problem = if self.dir.is_empty() {
+        let path = Path::new(dir);
+        let problem = if dir.is_empty() {
             Some("must not be empty")
         } else if path.is_absolute() {
             Some("must be relative to the project root")
@@ -199,7 +303,7 @@ impl Config {
         };
 
         match problem {
-            Some(problem) => Err(invalid_value("dir", &self.dir, problem, FIX)),
+            Some(problem) => Err(invalid_value("dir", dir, problem, FIX)),
             None => Ok(()),
         }
     }
@@ -235,12 +339,9 @@ impl Config {
                     value,
                     &format!(
                         "is required when `database.backend` is `{}`",
-                        backend_name(db.backend)
+                        db.backend.name()
                     ),
-                    &format!(
-                        "a non-empty value for the `{}` backend",
-                        backend_name(db.backend)
-                    ),
+                    &format!("a non-empty value for the `{}` backend", db.backend.name()),
                 ));
             }
         }
@@ -263,6 +364,92 @@ impl Config {
     /// `root`/`dir`/`folder`, with any `.` components collapsed out of the path.
     fn folder_in_dir(&self, root: &Path, folder: &str) -> PathBuf {
         root.join(&self.dir).join(folder).components().collect()
+    }
+}
+
+/// What one command needs before its own behaviour runs (Design 5.c, 6.c, 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandReqs {
+    /// Whether `edda.yaml` must be there, readable and valid (Req 30).
+    pub needs_config: bool,
+    /// Whether a database connection is needed (Req 33).
+    pub needs_db: bool,
+    /// Whether the migrations table must already exist (Req 35).
+    pub needs_migrations_table: bool,
+}
+
+impl CommandReqs {
+    const fn new(needs_config: bool, needs_db: bool, needs_migrations_table: bool) -> Self {
+        CommandReqs {
+            needs_config,
+            needs_db,
+            needs_migrations_table,
+        }
+    }
+}
+
+/// A command with a row in the requirement table. `Help` stands for the
+/// `--help`/`-h` output clap renders, which is a command in the table but not in
+/// the parser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandId {
+    Version,
+    Help,
+    Init,
+    Create,
+    Apply,
+    Finalize,
+    List,
+    Status,
+}
+
+/// The requirement table: every command's needs, in one place, so no command can
+/// have its own idea of the check order (A8).
+pub fn reqs_for(command: CommandId) -> CommandReqs {
+    match command {
+        CommandId::Version | CommandId::Help => CommandReqs::new(false, false, false),
+        CommandId::Init => CommandReqs::new(true, false, false),
+        CommandId::Create => CommandReqs::new(true, false, false),
+        CommandId::Apply => CommandReqs::new(true, true, true),
+        CommandId::Finalize => CommandReqs::new(true, false, false),
+        CommandId::List => CommandReqs::new(true, false, false),
+        CommandId::Status => CommandReqs::new(true, true, true),
+    }
+}
+
+/// The project a command runs against: the validated config and the project root,
+/// the folder holding `edda.yaml`, that every relative path resolves to (A5).
+pub struct Context {
+    pub config: Config,
+    pub root: PathBuf,
+}
+
+impl Context {
+    /// Applies the requirement table of [`reqs_for`] in the order A8 fixes: usage
+    /// (2) is decided by clap before this is reached, config (3) is decided here,
+    /// and what remains (initialization, backend, the database) belongs to the
+    /// command itself.
+    ///
+    /// A command whose row says `needs_config: false` never reads the file, so a
+    /// missing or broken `edda.yaml` cannot reach it (Req 29, Design 9.c); it gets
+    /// [`Config::default_for_dir`], because running with no configuration means the
+    /// defaults of Design 3.b. `init` does need the file, but it is the command that
+    /// creates it, so only an existing one can fail it (Req 31); a broken file is an
+    /// error `init` never repairs (A15).
+    pub fn for_command(command: CommandId, cwd: &Path) -> Result<(Config, PathBuf)> {
+        if !reqs_for(command).needs_config {
+            return Ok((Config::default_for_dir(cwd), cwd.to_path_buf()));
+        }
+
+        let path = cwd.join(CONFIG_FILE);
+        if !path.is_file() && command == CommandId::Init {
+            // `init` is the command that creates the file, so its absence is not
+            // the error of the command whose job is to write it (Req 31).
+            return Ok((Config::default_for_dir(cwd), cwd.to_path_buf()));
+        }
+
+        // Absent, unreadable, unparseable or invalid: all `E_CONFIG` (Req 30).
+        Ok((Config::load(&path)?, cwd.to_path_buf()))
     }
 }
 
@@ -300,12 +487,34 @@ fn parse_backend(name: &str) -> Option<Backend> {
     }
 }
 
-fn backend_name(backend: Backend) -> &'static str {
-    match backend {
-        Backend::Sqlite => "sqlite",
-        Backend::Postgres => "postgres",
-        Backend::D1 => "d1",
+/// A value written plain would not read back as itself, so it gets double quotes.
+const YAML_INDICATORS: &[char] = &[
+    '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`',
+];
+
+/// `value` as a YAML scalar: plain whenever YAML reads exactly `value` back,
+/// double-quoted otherwise, so an empty `account_id` cannot read back as null.
+fn yaml_scalar(value: &str) -> String {
+    if reads_back_as_is(value) {
+        value.to_owned()
+    } else {
+        // JSON escapes `"`, `\` and control characters the way YAML's
+        // double-quoted style does, so its output is a valid quoted scalar.
+        serde_json::to_string(value).expect("a str always serializes as a scalar")
     }
+}
+
+/// Whether a document holding only `value` is that value as a YAML string, which
+/// is what keeps `true` or `123` from being written plain into a string field.
+fn reads_back_as_is(value: &str) -> bool {
+    !value.is_empty()
+        && value == value.trim()
+        && !value.starts_with(YAML_INDICATORS)
+        && !value.contains(": ")
+        && !value.contains(" #")
+        && !value.chars().any(char::is_control)
+        && serde_yaml_ng::from_str::<serde_yaml_ng::Value>(value)
+            .is_ok_and(|read| read == serde_yaml_ng::Value::String(value.to_owned()))
 }
 
 fn is_table_name(name: &str) -> bool {
@@ -345,7 +554,7 @@ fn parse_error(path: &Path, source: serde_yaml_ng::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorCode::E_CONFIG;
+    use crate::error::ErrorCode::{E_CONFIG, E_IO};
 
     const SPEC_YAML: &str = "\
 edda: 1
@@ -450,7 +659,7 @@ database:
             (Backend::D1, "d1: { account_id: acct, database_name: app }"),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let name = backend_name(backend);
+            let name = backend.name();
             let yaml = format!("edda: 1\ndatabase: {{backend: {name}, {settings}}}\n");
             let config = Config::load(&write_config(dir.path(), &yaml)).unwrap();
 
@@ -652,5 +861,220 @@ database:
         let loaded = load_ok(SPEC_YAML);
 
         assert_eq!(loaded.clone().validate().unwrap(), loaded);
+    }
+
+    /// The `edda.yaml` `edda init` writes, exactly (Design 1.e, Tech Note 6).
+    const DEFAULT_YAML: &str = "\
+edda: 1
+dir: .
+migration_table: edda_migrations
+database:
+  backend: sqlite
+  sqlite:
+    path: ./dev.db
+  postgres:
+    url_env: EDDA_DATABASE_URL
+  d1:
+    account_id: \"\"
+    database_name: \"\"
+    dev_suffix: \"-dev\"
+";
+
+    #[test]
+    fn write_default_content_is_exact() {
+        let dir = tempfile::tempdir().unwrap();
+
+        assert_eq!(
+            Config::default_for_dir(dir.path()).to_yaml_string(),
+            DEFAULT_YAML
+        );
+    }
+
+    #[test]
+    fn write_default_creates_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edda.yaml");
+
+        assert_eq!(Config::write_default(&path).unwrap(), WriteOutcome::Created);
+        assert!(path.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), DEFAULT_YAML.as_bytes());
+        assert_eq!(
+            Config::load(&path).unwrap(),
+            Config::default_for_dir(dir.path())
+        );
+    }
+
+    #[test]
+    fn write_default_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("edda.yaml");
+        Config::write_default(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+
+        assert_eq!(
+            Config::write_default(&path).unwrap(),
+            WriteOutcome::LeftUnchanged
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn write_default_leaves_a_valid_file_of_ones_own_untouched() {
+        let yaml = "edda: 1\ndir: app\ndatabase: { backend: sqlite, sqlite: { path: x.db } }\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_config(dir.path(), yaml);
+
+        assert_eq!(
+            Config::write_default(&path).unwrap(),
+            WriteOutcome::LeftUnchanged
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), yaml);
+    }
+
+    #[test]
+    fn write_default_does_not_clobber_invalid() {
+        let unfixable = [
+            "edda: 9\n",
+            ": : :",
+            "dir: ../out\n",
+            "edda: 1\ndatabase: { backend: mysql }\n",
+        ];
+
+        for yaml in unfixable {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write_config(dir.path(), yaml);
+
+            let error = Config::write_default(&path).unwrap_err();
+
+            assert_eq!(error.code, E_CONFIG, "message: {}", error.message);
+            assert_eq!(error.code.as_i32(), 3);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), yaml);
+        }
+    }
+
+    #[test]
+    fn write_default_io_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("no-such-dir").join("edda.yaml");
+
+        let error = Config::write_default(&path).unwrap_err();
+
+        assert_eq!(error.code, E_IO, "message: {}", error.message);
+        assert_eq!(error.code.as_i32(), 8);
+    }
+
+    #[test]
+    fn backend_override_replaces_only_the_backend() {
+        let from_file = Config::default_for_dir(Path::new("/proj"));
+
+        for (flag, expected) in [
+            (None, Backend::Sqlite),
+            (Some(Backend::Sqlite), Backend::Sqlite),
+            (Some(Backend::Postgres), Backend::Postgres),
+            (Some(Backend::D1), Backend::D1),
+        ] {
+            let overridden = from_file.with_backend_override(flag);
+
+            assert_eq!(overridden.backend(), expected, "flag `{flag:?}`");
+            assert_eq!(overridden.database.sqlite, from_file.database.sqlite);
+            assert_eq!(overridden.database.postgres, from_file.database.postgres);
+        }
+    }
+
+    #[test]
+    fn backend_override_needs_no_block_of_the_backend_it_names() {
+        // A18: `-d postgres` has to reach the supported-backend check even in a
+        // project with no `postgres` block, so the override cannot fail on its own.
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::load(&write_config(
+            dir.path(),
+            "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./unused.db } }\n",
+        ))
+        .unwrap();
+
+        let overridden = config.with_backend_override(Some(Backend::Postgres));
+
+        assert_eq!(overridden.backend(), Backend::Postgres);
+        assert_eq!(overridden.database.postgres.url_env, "");
+    }
+
+    #[test]
+    fn for_command_reports_e_config_for_every_row_that_needs_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+
+        for command in [
+            CommandId::Create,
+            CommandId::Apply,
+            CommandId::Finalize,
+            CommandId::List,
+            CommandId::Status,
+        ] {
+            let error = Context::for_command(command, dir.path())
+                .expect_err(&format!("{command:?} needs edda.yaml"));
+
+            assert_eq!(error.code, E_CONFIG, "message: {}", error.message);
+            assert_eq!(error.code.as_i32(), 3);
+        }
+    }
+
+    #[test]
+    fn for_command_runs_without_a_file_it_never_reads_or_that_it_creates() {
+        let dir = tempfile::tempdir().unwrap();
+
+        for command in [CommandId::Version, CommandId::Help, CommandId::Init] {
+            let (config, root) = Context::for_command(command, dir.path()).unwrap_or_else(|err| {
+                panic!("{command:?} blocked by a missing file: {}", err.message)
+            });
+
+            assert_eq!(config, Config::default_for_dir(dir.path()));
+            assert_eq!(root, dir.path());
+        }
+    }
+
+    #[test]
+    fn for_command_loads_the_file_of_a_command_that_needs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_config(dir.path(), SPEC_YAML);
+
+        let (config, root) = Context::for_command(CommandId::List, dir.path()).unwrap();
+
+        assert_eq!(config, Config::load(&path).unwrap());
+        assert_eq!(root, dir.path());
+    }
+
+    #[test]
+    fn for_command_checks_an_existing_file_even_for_init() {
+        // A15: `init` never repairs a config it did not write.
+        let dir = tempfile::tempdir().unwrap();
+        write_config(dir.path(), "edda: 2\n");
+
+        let error = Context::for_command(CommandId::Init, dir.path()).unwrap_err();
+
+        assert_eq!(error.code, E_CONFIG, "message: {}", error.message);
+    }
+
+    #[test]
+    fn for_command_ignores_a_file_its_command_never_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        write_config(dir.path(), "edda: not-a-version\n");
+
+        for command in [CommandId::Version, CommandId::Help] {
+            assert!(
+                Context::for_command(command, dir.path()).is_ok(),
+                "{command:?} must not read edda.yaml"
+            );
+        }
+    }
+
+    #[test]
+    fn yaml_string_round_trips_values_that_need_quotes() {
+        let mut config = Config::default_for_dir(Path::new("/proj"));
+        config.dir = "app #1".into();
+        config.migration_table = "true".into();
+        let dir = tempfile::tempdir().unwrap();
+
+        let loaded = Config::load(&write_config(dir.path(), &config.to_yaml_string())).unwrap();
+
+        assert_eq!(loaded, config);
     }
 }
