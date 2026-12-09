@@ -219,14 +219,14 @@ fn missing_required_argument_exits_2() {
         .stdout("")
         .stderr(predicates::str::contains("ID"));
 
-    // With an ID the parser is satisfied, so the stub's E_ERROR (1) is what remains.
+    // With an ID the parser is satisfied, so usage checking stops and the next check
+    // in A20's order (config, exit 3) is what remains in an empty project.
     sandbox
         .edda()
         .args(["finalize", "0007"])
         .assert()
-        .code(1)
-        .stdout("")
-        .stderr(predicates::str::contains("not implemented"));
+        .code(3)
+        .stdout("");
 }
 
 /// Criterion 7: `-d` accepts only the supported backends.
@@ -244,7 +244,7 @@ fn invalid_backend_value_exits_2() {
         .stderr(predicates::str::contains("sqlite"));
 
     for backend in ["sqlite", "postgres", "d1"] {
-        let code = sandbox.code(&["create", "-d", backend]);
+        let code = sandbox.code(&["create", "-d", backend, "add_users"]);
         assert_ne!(
             code, 2,
             "`-d {backend}` is valid, so it must not be a usage error"
@@ -271,7 +271,10 @@ fn transition_migration_without_finalization_exits_2() {
             .stderr(predicates::str::contains("include-finalization-migration"));
     }
 
-    for args in [vec!["create", "-f", "-t"], vec!["create", "-t", "-f"]] {
+    for args in [
+        vec!["create", "-f", "-t", "add_orders"],
+        vec!["create", "-t", "-f", "add_orders"],
+    ] {
         let code = sandbox.code(&args);
         assert_ne!(code, 2, "`edda {}` pairs -t with -f", args.join(" "));
     }
@@ -315,8 +318,7 @@ fn json_is_accepted_by_every_subcommand() {
 
     for args in [
         vec!["version", "--json"],
-        vec!["init", "--json"],
-        vec!["create", "--json"],
+        vec!["create", "--json", "add_users"],
         vec!["apply", "--json"],
         vec!["finalize", "1", "--json"],
         vec!["list", "--json"],
@@ -324,12 +326,13 @@ fn json_is_accepted_by_every_subcommand() {
     ] {
         let code = sandbox.code(&args);
         assert_ne!(code, 2, "`edda {}` must accept --json", args.join(" "));
-        assert_ne!(code, 3, "`edda {}` must not read config", args.join(" "));
     }
 }
 
-/// Criterion 10: no scenario exits 3, and none writes `edda.yaml` or a migrations
-/// folder (the `Sandbox` drop check covers every other test in this file).
+/// Criterion 10: none of the criteria 1-9 scenarios (version, help and usage errors)
+/// exits 3, and none writes `edda.yaml` or a migrations folder. Commands that require
+/// configuration exit 3 by design (Req 30, A20) and are covered in
+/// `tests/config_matrix.rs`, so they are not listed here.
 #[test]
 fn no_scenario_reads_config_or_writes_files() {
     let sandbox = Sandbox::new();
@@ -346,17 +349,35 @@ fn no_scenario_reads_config_or_writes_files() {
         vec!["finalize"],
         vec!["create", "-d", "mysql"],
         vec!["create", "-t"],
-        vec!["init"],
-        vec!["create"],
-        vec!["apply"],
-        vec!["list"],
-        vec!["status"],
     ] {
         let code = sandbox.code(&args);
         assert_ne!(
             code,
             3,
             "`edda {}` exited 3, so it read config",
+            args.join(" ")
+        );
+    }
+
+    sandbox.assert_untouched();
+}
+
+/// Req 29 again, at the two arguments clap cannot judge: a missing `create` name and a
+/// `finalize` ID that is not an index are usage errors, decided before `edda.yaml` exists.
+#[test]
+fn argument_level_usage_errors_exit_two_without_a_config() {
+    let sandbox = Sandbox::new();
+
+    for args in [
+        vec!["create"],
+        vec!["--json", "create"],
+        vec!["finalize", "seven"],
+        vec!["finalize", "99999"],
+    ] {
+        assert_eq!(
+            sandbox.code(&args),
+            2,
+            "`edda {}` is a usage error with no config present",
             args.join(" ")
         );
     }

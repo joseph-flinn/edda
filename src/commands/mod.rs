@@ -1,103 +1,49 @@
 //! Implementations of the top-level `edda` commands.
 //!
-//! Each command takes the parsed arguments from [`crate::cli`] plus the `--json`
-//! flag (A21) and returns `crate::error::Result<()>`: the exit code comes from the
-//! returned [`ErrorCode`], never from a value printed here. Set 5 replaces the
-//! `not implemented` stubs with behaviour, keeping these signatures.
+//! Each command lives in its own submodule and takes the parsed arguments from
+//! [`crate::cli`] plus the `--json` flag (A21), returning `crate::error::Result<()>`:
+//! the exit code comes from the returned [`ErrorCode`], never from a value printed
+//! here. Set 5 replaces the `not implemented` stubs with behaviour, keeping the
+//! signatures the dispatcher calls.
 
 use serde_json::json;
 
-use crate::cli::{ApplyArgs, CreateArgs, FinalizeArgs, InitArgs, StatusArgs};
-use crate::error::{Error, ErrorCode, Result};
+use crate::error::Result;
+use crate::output::Printer;
 
-/// The message every unimplemented command returns.
-const NOT_IMPLEMENTED: &str = "not implemented";
+pub mod apply;
+pub mod create;
+pub mod finalize;
+pub mod init;
+pub mod list;
+pub mod status;
 
-fn not_implemented() -> Error {
-    Error::new(ErrorCode::E_ERROR, NOT_IMPLEMENTED)
-}
+pub use apply::apply;
+pub use create::create;
+pub use finalize::finalize;
+pub use init::init;
+pub use list::list;
+pub use status::status;
 
 /// `edda version` prints the binary version (Design 7); `--json` is A21.
 pub fn version(json_output: bool) -> Result<()> {
-    if json_output {
-        println!(
-            "{}",
-            json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})
-        );
-    } else {
-        println!("edda {}", env!("CARGO_PKG_VERSION"));
-    }
+    Printer::stdout(json_output).result(
+        &format!("edda {}", env!("CARGO_PKG_VERSION")),
+        json!({"ok": true, "version": env!("CARGO_PKG_VERSION")}),
+    );
 
     Ok(())
-}
-
-/// `edda init` (Design 1) — T400–T402.
-pub fn init(_args: &InitArgs, _json: bool) -> Result<()> {
-    Err(not_implemented())
-}
-
-/// `edda create` (Design 3) — T403–T405.
-pub fn create(_args: &CreateArgs, _json: bool) -> Result<()> {
-    Err(not_implemented())
-}
-
-/// `edda apply` (Design 2) — T406–T409.
-pub fn apply(_args: &ApplyArgs, _json: bool) -> Result<()> {
-    Err(not_implemented())
-}
-
-/// `edda finalize` (Design 4) — T410.
-pub fn finalize(_args: &FinalizeArgs, _json: bool) -> Result<()> {
-    Err(not_implemented())
-}
-
-/// `edda list` (Design 5) — T411.
-pub fn list(_json: bool) -> Result<()> {
-    Err(not_implemented())
-}
-
-/// `edda status` (Design 6) — T412.
-pub fn status(_args: &StatusArgs, _json: bool) -> Result<()> {
-    Err(not_implemented())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Set 5 replaces stubs command by command, so this only pins the one command
+    /// that is never implemented from a file: `version`.
     #[test]
-    fn stubs_report_e_error_not_implemented() {
-        let create_args = CreateArgs {
-            name: Some("add_orders".to_string()),
-            backend: Some(crate::cli::BackendFlag::Postgres),
-            include_finalization_migration: true,
-            include_transition_migration: true,
-            no_transaction: true,
-        };
-
-        let stubs: Vec<Result<()>> = vec![
-            super::init(&InitArgs { dir: None }, false),
-            super::create(&create_args, true),
-            super::apply(&ApplyArgs { dry_run: true }, false),
-            super::finalize(
-                &FinalizeArgs {
-                    id: "0007".to_string(),
-                },
-                false,
-            ),
-            super::list(true),
-            super::status(
-                &StatusArgs {
-                    fail_on_pending: true,
-                },
-                false,
-            ),
-        ];
-
-        for stub in stubs {
-            let err = stub.expect_err("stubs must not succeed");
-            assert_eq!(err.code, ErrorCode::E_ERROR);
-            assert_eq!(err.message, NOT_IMPLEMENTED);
-        }
+    fn version_reports_the_crate_version() {
+        version(false).expect("version succeeds");
+        version(true).expect("version --json succeeds");
     }
 }

@@ -10,8 +10,9 @@ use std::ffi::OsString;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::commands;
-use crate::config::Backend;
+use crate::config::{Backend, CommandId, Context};
 use crate::error::{Error, ErrorCode, Result};
+use crate::signal;
 
 /// A database backend named with `create -d`.
 ///
@@ -68,6 +69,20 @@ pub enum Command {
     Status(StatusArgs),
     /// Print the version of this binary
     Version,
+}
+
+impl From<&Command> for CommandId {
+    fn from(command: &Command) -> Self {
+        match command {
+            Command::Init(_) => CommandId::Init,
+            Command::Create(_) => CommandId::Create,
+            Command::Apply(_) => CommandId::Apply,
+            Command::Finalize(_) => CommandId::Finalize,
+            Command::List => CommandId::List,
+            Command::Status(_) => CommandId::Status,
+            Command::Version => CommandId::Version,
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -143,7 +158,20 @@ where
         }
     };
 
-    dispatch(&cli)
+    run_parsed(&cli)
+}
+
+/// Runs a parsed command behind the interrupt checkpoint of Req 40.
+///
+/// The handler is installed after parsing so a usage error never depends on it, and
+/// an interrupt seen at any point decides the exit code — 130 (Req 26) — whatever
+/// the command itself returned.
+pub fn run_parsed(cli: &Cli) -> Result<()> {
+    let interrupt = signal::Interrupt::install()?;
+    signal::block_when_requested(&interrupt)?;
+    let outcome = dispatch(cli);
+    interrupt.check()?;
+    outcome
 }
 
 /// clap's own parser failures are usage errors: `edda` picks the exit code, clap
@@ -153,16 +181,70 @@ fn usage_error(err: clap::Error) -> Error {
 }
 
 /// Send a parsed command to its implementation, passing the `--json` flag from A21.
+///
+/// The checks every command shares run first, from the one requirement table: clap
+/// decided usage (2), [`Context::for_command`] decides config (3), and only then does
+/// the command run (A8). `create` additionally resolves `-d` over `edda.yaml`
+/// (Design 3.e) and refuses a backend it does not implement before it can write a
+/// file (A18).
 pub fn dispatch(cli: &Cli) -> Result<()> {
+    check_argument_usage(&cli.command)?;
+
+    let cwd =
+        std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
+    let (config, _root) = Context::for_command(CommandId::from(&cli.command), &cwd)?;
+
     match &cli.command {
         Command::Init(args) => commands::init(args, cli.json),
-        Command::Create(args) => commands::create(args, cli.json),
+        Command::Create(args) => {
+            let backend = config
+                .with_backend_override(args.backend.map(Backend::from))
+                .backend();
+            ensure_supported_backend(backend)?;
+
+            commands::create(args, cli.json)
+        }
         Command::Apply(args) => commands::apply(args, cli.json),
         Command::Finalize(args) => commands::finalize(args, cli.json),
         Command::List => commands::list(cli.json),
         Command::Status(args) => commands::status(args, cli.json),
         Command::Version => commands::version(cli.json),
     }
+}
+
+/// The usage errors clap cannot decide (Req 29): both values are free-form text, so a
+/// missing `create` name and a non-index `finalize` ID are rejected here, before
+/// `edda.yaml` is read, using the commands' own parsers so the grammar stays defined once.
+fn check_argument_usage(command: &Command) -> Result<()> {
+    match command {
+        Command::Create(args) => {
+            commands::create::migration_slug(args.name.as_deref())?;
+            Ok(())
+        }
+        Command::Finalize(args) => {
+            commands::finalize::base_index(&args.id)?;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// SQLite is the only backend `edda` implements, so naming another one stops the
+/// command where it stands, with nothing written (A18, Req 5 and 6 are `[future]`).
+fn ensure_supported_backend(backend: Backend) -> Result<()> {
+    if backend == Backend::Sqlite {
+        return Ok(());
+    }
+
+    Err(Error::with_hint(
+        ErrorCode::E_BACKEND,
+        format!(
+            "backend `{}` is not supported yet: edda implements `{}` only",
+            backend.name(),
+            Backend::Sqlite.name(),
+        ),
+        format!("create with `-d {}`", Backend::Sqlite.name()),
+    ))
 }
 
 #[cfg(test)]
@@ -311,6 +393,40 @@ mod tests {
                 run_from(argv).is_ok(),
                 "`edda {}` should render and succeed",
                 argv[1..].join(" ")
+            );
+        }
+    }
+
+    #[test]
+    fn every_subcommand_has_a_requirement_row() {
+        for (argv, expected) in [
+            (vec!["edda", "init"], CommandId::Init),
+            (vec!["edda", "create", "add_orders"], CommandId::Create),
+            (vec!["edda", "apply"], CommandId::Apply),
+            (vec!["edda", "finalize", "0007"], CommandId::Finalize),
+            (vec!["edda", "list"], CommandId::List),
+            (vec!["edda", "status"], CommandId::Status),
+            (vec!["edda", "version"], CommandId::Version),
+        ] {
+            let cli = Cli::try_parse_from(&argv).expect("parses");
+
+            assert_eq!(CommandId::from(&cli.command), expected, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn unsupported_backends_are_refused_by_name() {
+        assert!(ensure_supported_backend(Backend::Sqlite).is_ok());
+
+        for backend in [Backend::Postgres, Backend::D1] {
+            let err = ensure_supported_backend(backend).expect_err("only sqlite is implemented");
+
+            assert_eq!(err.code, ErrorCode::E_BACKEND);
+            assert_eq!(err.code.as_i32(), 9);
+            assert!(
+                err.message.contains(backend.name()),
+                "message must name the backend, got: {}",
+                err.message
             );
         }
     }
