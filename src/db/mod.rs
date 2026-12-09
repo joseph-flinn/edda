@@ -7,9 +7,13 @@
 //! migration and its row commit together inside the backend, never from the caller
 //! (Req 43).
 
+pub mod ddl;
 pub mod fake;
+pub mod split;
+pub mod sqlite;
 
 use crate::error::{Error, ErrorCode, Result};
+use crate::signal::Interrupt;
 use std::fmt;
 use std::str::FromStr;
 
@@ -60,6 +64,48 @@ impl Default for RunOpts {
     }
 }
 
+/// One migration body and the row that must commit with it (Req 43).
+///
+/// The row is written by [`Backend::run_migration`] inside the same unit as the
+/// SQL, so a migration is never applied without being logged, nor logged
+/// without being applied.
+#[derive(Debug, Clone, Copy)]
+pub struct MigrationToRun<'a> {
+    /// Migration name: the file stem, and the `edda_migrations` row identity (A6).
+    pub name: &'a str,
+    /// Raw `.sql` body, split by the backend (T204).
+    pub sql: &'a str,
+    pub is_transition: bool,
+    pub in_transition_state: bool,
+    /// The `-- edda: no-transaction` directive: autocommit, statement by
+    /// statement (Req 43).
+    pub no_transaction: bool,
+}
+
+impl<'a> MigrationToRun<'a> {
+    /// A plain migration: not a transition, one transaction for the body.
+    pub fn plain(name: &'a str, sql: &'a str) -> Self {
+        Self {
+            name,
+            sql,
+            is_transition: false,
+            in_transition_state: false,
+            no_transaction: false,
+        }
+    }
+}
+
+/// What one [`Backend::run_migration`] executed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunOutcome {
+    /// Statements that ran before the row was written.
+    pub statements: u32,
+    /// The body and its row are durably applied. Only `false` when the backend
+    /// ran statements that its commit did not cover — autocommit reaches that
+    /// point only by returning `Err`, so callers see `true` in every `Ok`.
+    pub committed: bool,
+}
+
 /// Everything the migrator needs from a database (Req 3).
 ///
 /// Object-safe so callers hold a `Box<dyn Backend>` and stay backend-agnostic.
@@ -87,7 +133,19 @@ pub trait Backend {
     fn set_in_transition_state(&self, name: &str, value: bool) -> Result<()>;
 
     /// Run one migration file body, honouring [`RunOpts::in_transaction`] (Req 43).
+    ///
+    /// Superseded by [`Backend::run_migration`], which owns the row as well as
+    /// the body; kept for tests that exercise statement handling alone.
     fn run_sql(&self, sql: &str, opts: &RunOpts) -> Result<()>;
+
+    /// Run one migration and log its row as a single atomic unit (Req 43).
+    ///
+    /// `no_transaction` bodies run statement by statement in autocommit; every
+    /// other body runs inside one `BEGIN IMMEDIATE` transaction together with
+    /// its row. A transactional failure leaves no trace; an autocommit failure
+    /// keeps the statements that already ran, and its `Err` says how many.
+    /// `interrupt` is checked between statements (Req 40).
+    fn run_migration(&self, m: &MigrationToRun, interrupt: &Interrupt) -> Result<RunOutcome>;
 }
 
 /// A database backend named in `edda.yaml` or on the command line (Req 3, A10).
@@ -148,9 +206,10 @@ impl FromStr for BackendKind {
 #[cfg(test)]
 mod tests {
     use super::BackendKind::{self, *};
-    use super::{Backend, RunOpts};
+    use super::{Backend, MigrationToRun, RunOpts};
     use crate::db::fake::FakeBackend;
     use crate::error::ErrorCode;
+    use crate::signal::Interrupt;
 
     #[test]
     fn backend_kind_from_str() {
@@ -191,5 +250,15 @@ mod tests {
 
         backend.run_sql("SELECT 1", &RunOpts::default()).unwrap();
         assert_eq!(backend.applied_rows().unwrap(), Vec::new());
+
+        backend.create_migrations_table().unwrap();
+        let outcome = backend
+            .run_migration(
+                &MigrationToRun::plain("0001_add_users", "CREATE TABLE users (id INTEGER);"),
+                &Interrupt::for_testing(),
+            )
+            .unwrap();
+        assert_eq!(outcome.statements, 1);
+        assert!(outcome.committed);
     }
 }

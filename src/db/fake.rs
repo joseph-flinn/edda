@@ -6,13 +6,21 @@
 //! `run_sql` splits on `;` and fails on a substring marker, which keeps failure tests
 //! deterministic. The statement splitter that ships is the SQLite one (T204).
 
-use super::{Backend, MigrationRow, RunOpts};
+use super::split::{Statement, split_statements_in_file};
+use super::{Backend, MigrationRow, MigrationToRun, RunOpts, RunOutcome};
 use crate::error::{Error, ErrorCode, Result};
+use crate::signal::Interrupt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// What [`FakeBackend::create_migrations_table`] records; the fake has no configured
-/// table name, and real DDL text belongs to the backends.
-const CREATE_TABLE: &str = "CREATE TABLE IF NOT EXISTS edda_migrations";
+/// table name, so it names the default from `config` rather than a second copy of it
+/// (Req 19), and real DDL text belongs to the backends.
+fn create_table_marker() -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {}",
+        crate::config::DEFAULT_MIGRATION_TABLE
+    )
+}
 
 #[derive(Debug, Default)]
 struct State {
@@ -22,8 +30,24 @@ struct State {
     committed: Vec<String>,
     /// Statements an aborted `run_sql` did not commit, in run order.
     discarded: Vec<String>,
+    /// `applied_at` per row, in the order rows were logged: the fake has no
+    /// `CURRENT_TIMESTAMP` default, so it stamps the insert itself (Tech Note 1).
+    applied_at: Vec<(String, String)>,
     fail_on_statement: Option<String>,
     table_exists: bool,
+}
+
+/// `ON CONFLICT(name) DO NOTHING`, stamping `applied_at` the way the real table's
+/// `DEFAULT CURRENT_TIMESTAMP` does (Tech Note 1).
+fn apply_row(state: &mut State, name: &str, is_transition: bool, in_transition_state: bool) {
+    if !state.rows.iter().any(|row| row.name == name) {
+        state
+            .rows
+            .push(MigrationRow::new(name, is_transition, in_transition_state));
+        state
+            .applied_at
+            .push((name.to_string(), crate::timestamp::now_utc()));
+    }
 }
 
 /// A [`Backend`] backed by vectors, with knobs to force failures.
@@ -69,6 +93,14 @@ impl FakeBackend {
     pub fn discarded(&self) -> Vec<String> {
         self.lock().discarded.clone()
     }
+    /// The `applied_at` stamped when `name` was logged, or `None` with no such row.
+    pub fn applied_at(&self, name: &str) -> Option<String> {
+        self.lock()
+            .applied_at
+            .iter()
+            .find(|(row, _)| row == name)
+            .map(|(_, stamp)| stamp.clone())
+    }
 
     fn lock(&self) -> MutexGuard<'_, State> {
         // A poisoned lock means another test panicked mid-update; the fake holds no
@@ -102,7 +134,7 @@ impl Backend for FakeBackend {
             return Ok(());
         }
         state.table_exists = true;
-        state.committed.push(CREATE_TABLE.to_owned());
+        state.committed.push(create_table_marker());
         Ok(())
     }
 
@@ -119,13 +151,8 @@ impl Backend for FakeBackend {
         in_transition_state: bool,
     ) -> Result<()> {
         self.require_table()?;
-        let mut state = self.lock();
-        // `ON CONFLICT(name) DO NOTHING`: the first row wins, flags are never updated.
-        if !state.rows.iter().any(|row| row.name == name) {
-            state
-                .rows
-                .push(MigrationRow::new(name, is_transition, in_transition_state));
-        }
+        // The first row wins: flags are never updated.
+        apply_row(&mut self.lock(), name, is_transition, in_transition_state);
         Ok(())
     }
 
@@ -180,6 +207,87 @@ impl Backend for FakeBackend {
         state.committed.append(&mut pending);
         Ok(())
     }
+
+    fn run_migration(&self, m: &MigrationToRun, interrupt: &Interrupt) -> Result<RunOutcome> {
+        let statements = split_statements_in_file(m.name, m.sql)?;
+        let total = statements.len() as u32;
+        let marker = self.lock().fail_on_statement.clone();
+
+        let mut state = self.lock();
+        let mut pending: Vec<String> = Vec::new();
+        let mut run = 0u32;
+        for statement in &statements {
+            let outcome = interrupt
+                .check()
+                .and_then(|()| statement_result(statement, marker.as_deref()));
+            if let Err(failure) = outcome {
+                if m.no_transaction {
+                    state.discarded.push(statement.text.clone());
+                    return Err(partial_failure(failure, run, total));
+                }
+                state.discarded.append(&mut pending);
+                state.discarded.push(statement.text.clone());
+                return Err(failure);
+            }
+
+            if m.no_transaction {
+                state.committed.push(statement.text.clone());
+            } else {
+                pending.push(statement.text.clone());
+            }
+            run += 1;
+        }
+
+        // The row write is the fake's `INSERT OR IGNORE`; its table check is the
+        // only way it can fail, and a transactional failure discards everything.
+        if !state.table_exists {
+            if !m.no_transaction {
+                state.discarded.append(&mut pending);
+            }
+            return Err(partial_failure(
+                Error::with_hint(
+                    ErrorCode::E_BACKEND,
+                    "migrations table not found",
+                    "create it first: `edda init`, or create_migrations_table in tests",
+                ),
+                run,
+                total,
+            ));
+        }
+
+        apply_row(&mut state, m.name, m.is_transition, m.in_transition_state);
+        state.committed.append(&mut pending);
+
+        Ok(RunOutcome {
+            statements: run,
+            committed: true,
+        })
+    }
+}
+
+/// Whether `marker` makes this statement fail, in the shape `run_sql` uses.
+fn statement_result(statement: &Statement, marker: Option<&str>) -> Result<()> {
+    match marker.filter(|marker| statement.text.contains(marker)) {
+        Some(marker) => Err(Error::with_hint(
+            ErrorCode::E_BACKEND,
+            format!("statement failed: {}", statement.text),
+            format!("fake backend is set to fail on statements containing `{marker}`"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Autocommit keeps the statements that already ran, so the count travels in
+/// the message: a partial application must be made idempotent (Req 43).
+fn partial_failure(failure: Error, run: u32, total: u32) -> Error {
+    Error {
+        message: format!("{} after {run} of {total} statements", failure.message),
+        hint: Some(
+            "the migration ran outside a transaction: make it idempotent before running `edda apply` again"
+                .to_string(),
+        ),
+        ..failure
+    }
 }
 
 /// Deliberately naive: `;` separators, comments and quoting are the SQLite splitter's
@@ -195,9 +303,111 @@ fn split_statements(sql: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::FakeBackend;
-    use crate::db::{Backend, MigrationRow, RunOpts};
+    use crate::db::{Backend, MigrationRow, MigrationToRun, RunOpts};
     use crate::error::ErrorCode;
+    use crate::signal::Interrupt;
     use std::sync::Arc;
+
+    #[test]
+    fn run_migration_commits_statements_and_row() {
+        let fake = FakeBackend::with_migrations_table();
+
+        let outcome = fake
+            .run_migration(
+                &MigrationToRun {
+                    is_transition: true,
+                    in_transition_state: true,
+                    ..MigrationToRun::plain("0001_transition", "CREATE TABLE t (a); SELECT 1;")
+                },
+                &Interrupt::for_testing(),
+            )
+            .unwrap();
+
+        assert_eq!(outcome.statements, 2);
+        assert!(outcome.committed);
+        assert_eq!(
+            fake.applied_rows().unwrap(),
+            vec![MigrationRow::new("0001_transition", true, true)]
+        );
+        assert_eq!(
+            fake.statements(),
+            [
+                "CREATE TABLE IF NOT EXISTS edda_migrations",
+                "CREATE TABLE t (a)",
+                "SELECT 1",
+            ]
+        );
+    }
+
+    #[test]
+    fn run_migration_failure_rolls_back_rows() {
+        let fake = FakeBackend::with_migrations_table().failing_on("BOOM");
+        fake.insert_applied("0001_add_users", false, false).unwrap();
+
+        let err = fake
+            .run_migration(
+                &MigrationToRun::plain("0002_broken", "CREATE TABLE t (a); BOOM; SELECT 3;"),
+                &Interrupt::for_testing(),
+            )
+            .unwrap_err();
+
+        assert_eq!(err.code, ErrorCode::E_BACKEND);
+        assert_eq!(err.message, "statement failed: BOOM");
+        assert_eq!(fake.discarded(), ["CREATE TABLE t (a)", "BOOM"]);
+        assert!(
+            !fake.statements().iter().any(|s| s.contains("BOOM")),
+            "the aborted run reached the statement log"
+        );
+        assert_eq!(
+            fake.applied_rows().unwrap(),
+            vec![MigrationRow::new("0001_add_users", false, false)],
+            "the failed run wrote no row"
+        );
+    }
+
+    #[test]
+    fn run_migration_autocommit_failure_keeps_statements_and_counts_them() {
+        let fake = FakeBackend::with_migrations_table().failing_on("BOOM");
+
+        let err = fake
+            .run_migration(
+                &MigrationToRun {
+                    no_transaction: true,
+                    ..MigrationToRun::plain("0001_partial", "SELECT 1; SELECT 2; BOOM;")
+                },
+                &Interrupt::for_testing(),
+            )
+            .unwrap_err();
+
+        assert!(
+            err.message.contains("after 2 of 3 statements"),
+            "message omits the run count: {}",
+            err.message
+        );
+        assert_eq!(
+            fake.applied_rows().unwrap(),
+            Vec::new(),
+            "a failed run never logs its row"
+        );
+    }
+
+    #[test]
+    fn run_migration_stops_on_interrupt() {
+        let fake = FakeBackend::with_migrations_table();
+        let interrupt = Interrupt::for_testing();
+        interrupt.trigger();
+
+        let err = fake
+            .run_migration(
+                &MigrationToRun::plain("0001_add_users", "SELECT 1;"),
+                &interrupt,
+            )
+            .unwrap_err();
+
+        assert_eq!(err.code, ErrorCode::E_INTERRUPTED);
+        assert!(fake.applied_rows().unwrap().is_empty());
+        assert_eq!(fake.discarded(), ["SELECT 1"]);
+    }
 
     #[test]
     fn insert_then_read_back() {
@@ -347,5 +557,24 @@ mod tests {
 
         assert_eq!(fake.statements().len(), 2);
         assert_eq!(fake.applied_rows().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn applied_at_is_stamped_when_a_row_is_logged() {
+        let fake = FakeBackend::with_migrations_table();
+        assert!(fake.applied_at("0001_add_users").is_none());
+
+        fake.insert_applied("0001_add_users", false, false).unwrap();
+        let stamped = fake
+            .applied_at("0001_add_users")
+            .expect("logging a row stamps it");
+        assert!(!stamped.trim().is_empty(), "{stamped:?}");
+
+        fake.insert_applied("0001_add_users", true, true).unwrap();
+        assert_eq!(
+            fake.applied_at("0001_add_users").as_deref(),
+            Some(stamped.as_str()),
+            "a duplicate leaves the logged row alone"
+        );
     }
 }
