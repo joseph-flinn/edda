@@ -54,9 +54,9 @@ database phase.
 
 | Database Phase | Release X | Release X+1 | Release X+2 |
 | -------------- | --------- | ----------- | ----------- |
-|          Start | :white-check: | :x: | :x: |
-|     Transition | :white-check: | :white-check: | :x: |
-|          Start | :x: | :white-check: | :white-check: |
+|          Start | :white_check_mark: | :x: | :x: |
+|     Transition | :white_check_mark: | :white_check_mark: | :x: |
+|          Start | :x: | :white_check_mark: | :white_check_mark: |
 
 
 ## Migrations
