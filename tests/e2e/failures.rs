@@ -1,12 +1,3 @@
-//! Failure, drift and id-space scenarios (T604): the operator-visible disasters, driven
-//! through the binary cargo built for this workspace against a real SQLite file
-//! (Req 18, 34, 36, 38, 39, 40; Design 2.c, 6.b; A17, A22, A24).
-//!
-//! Every `#[test]` lays out its own project and labels each step, so a failure names the
-//! scenario and the step that caused it. State is asserted as row sets, table sets and
-//! folder listings rather than error-message prose (Req 27) — except where a requirement
-//! itself names a path or a file (Req 21, 39).
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -19,29 +10,19 @@ use super::{Greenfield, Timer, assert_rows, deploy_init_migrator, edda_command, 
 use crate::common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
 use edda::config::{FINALIZATION_FOLDER, TRANSITION_FOLDER};
 
-/// The A24 hook that stops `apply` between registering a transition and running it.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
-/// The A24 hook that holds a command before dispatch, so a SIGINT cannot race it.
 const BLOCK_MS: &str = "EDDA_TEST_BLOCK_MS";
-/// Long enough that the signal cannot arrive after the block expires.
 const LONG_BLOCK: &str = "5000";
 
-/// `database.backend: sqlite` at the project's own `dev.db`, for fixtures that write the
-/// tree themselves instead of running `edda init`.
 const SQLITE_CONFIG: &str = "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./dev.db } }\n";
-/// Req 39: a SQLite path whose parent directory does not exist.
 const ABSENT_CONFIG: &str =
     "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: absent/dev.db } }\n";
-/// A10: a backend `edda` does not implement.
 const POSTGRES_CONFIG: &str =
     "edda: 1\ndatabase: { backend: postgres, postgres: { url_env: EDDA_DATABASE_URL } }\n";
 
-const MIGRATOR: &str = "0000_init_migrator";
-/// The file that fills the id space (Req 18).
+const MIGRATOR: &str = "0000_init_migrator.sql";
 const LAST_INDEX: &str = "9999_last_one.sql";
 
-/// Req 34: a failing migration stops the queue, and only the migrations that ran to
-/// completion leave a row — the failed file's own statements are rolled back with it.
 #[test]
 fn apply_failure_rolls_back_and_blocks_the_queue() {
     let greenfield = Greenfield::new();
@@ -74,7 +55,7 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
     assert_code(&greenfield.apply(&[]), 5);
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_one", false, false)],
+        &[(MIGRATOR, false, false), ("0001_one.sql", false, false)],
     );
     assert_eq!(
         tables(project),
@@ -91,7 +72,7 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
     let envelope = stdout_json(&status);
     assert_eq!(
         json_names(&envelope["migrations"]),
-        ["0002_two", "0003_three"],
+        ["0002_two.sql", "0003_three.sql"],
         "`status --json` after the failure",
     );
     assert_eq!(json_names(&envelope["drift"]), Vec::<String>::new());
@@ -107,21 +88,19 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_one", false, false),
-            ("0002_two", false, false),
-            ("0003_three", false, false),
+            ("0001_one.sql", false, false),
+            ("0002_two.sql", false, false),
+            ("0003_three.sql", false, false),
         ],
     );
     assert_eq!(tables(project), ["edda_migrations", "one", "three", "two"],);
 }
 
-/// Req 11 / Design 2.f: a failure while a transition runs leaves `in_transition_state` set
-/// — the migration is registered, its body is not run — and the next apply finishes it.
 #[test]
 fn apply_failure_in_transition_leaves_state_flag_set() {
     let greenfield = Greenfield::new();
     let project = greenfield.project();
-    let transition = "0002_transition_0001_add_users";
+    let transition = "0002_transition_0001_add_users.sql";
 
     step(1, "queue a base migration and its transition");
     project.write_migration(
@@ -131,7 +110,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
     );
     project.write_migration(
         Folder::TransitionMigrations,
-        &format!("{transition}.sql"),
+        transition,
         "INSERT INTO users (email) VALUES ('synced@example.com');\n",
     );
 
@@ -145,7 +124,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
+            ("0001_add_users.sql", false, false),
             (transition, true, true),
         ],
     );
@@ -164,7 +143,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
+            ("0001_add_users.sql", false, false),
             (transition, true, false),
         ],
     );
@@ -175,18 +154,16 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
     );
 }
 
-/// Req 36 / A22: drift is `status`'s job — `status` exits 7 and names the missing file in
-/// the `drift` array of its `--json` object, while `apply` on the same fixture succeeds.
 #[test]
 fn drift_detected_and_reported() {
     let greenfield = Greenfield::new();
     let project = greenfield.project();
-    let base = "0001_add_users";
+    let base = "0001_add_users.sql";
 
     step(1, "apply a migration, then lose its file locally");
     project.write_migration(
         Folder::Migrations,
-        &format!("{base}.sql"),
+        base,
         "CREATE TABLE users (id INTEGER);\n",
     );
     assert_code(&greenfield.apply(&[]), 0);
@@ -217,15 +194,13 @@ fn drift_detected_and_reported() {
     assert_rows(project, &[(MIGRATOR, false, false), (base, false, false)]);
 }
 
-/// Req 39: a database path that cannot be opened is exit 9 for every command that needs
-/// the backend, and the message names the path the operator has to fix.
 #[test]
 fn unreachable_database_exits_9_everywhere() {
     let project = Project::with_config(ABSENT_CONFIG);
     let missing = project.path().join("absent/dev.db");
     let missing = missing.display().to_string();
 
-    step(1, "`edda init` succeeds without the backend (Req 17)");
+    step(1, "`edda init` succeeds without the backend");
     assert_code(&edda(project.path(), &["init"]), 0);
 
     step(
@@ -268,8 +243,6 @@ fn unreachable_database_exits_9_everywhere() {
     }
 }
 
-/// Req 39 / A10: a backend `edda` does not implement is exit 9 for both commands that
-/// reach for a connection, and the message says which backend it refused.
 #[test]
 fn unsupported_backend_exits_9() {
     let project = Project::with_config(POSTGRES_CONFIG);
@@ -299,8 +272,6 @@ fn unsupported_backend_exits_9() {
     }
 }
 
-/// Req 18 / 37: once `migrations/9999_*.sql` fills the id space, the three commands that
-/// need a new index exit 6 and leave the tree exactly as they found it.
 #[test]
 fn id_space_exhausted_blocks_create_and_finalize() {
     step(1, "`edda create` exits 6 and writes no file");
@@ -334,9 +305,8 @@ fn id_space_exhausted_blocks_create_and_finalize() {
     assert_code(&crowded.finalize(1), 6);
     assert_listing_unchanged("finalize 1", &before, &snapshot(crowded.project()));
 
-    // A1 + round 11: `init` reads `edda.yaml` before it creates anything, so the
-    // brownfield that hits the exhausted id space is a project already: config present,
-    // `transition_migrations/` and `finalization_migrations/` not yet.
+    // `init` reads `edda.yaml` before creating anything, so this brownfield already has a
+    // config but not yet its companion folders.
     step(
         3,
         "`edda init` on a configured brownfield exits 6 and writes no tree",
@@ -361,8 +331,6 @@ fn id_space_exhausted_blocks_create_and_finalize() {
     }
 }
 
-/// Req 38: a queued migration `edda` cannot read is exit 8 with nothing applied — no row
-/// at all, not even for the migrations that would have run before it.
 #[test]
 fn unwritable_sql_file_exits_8() {
     let greenfield = Greenfield::new();
@@ -388,7 +356,7 @@ fn unwritable_sql_file_exits_8() {
     assert_rows(project, &[]);
     assert_eq!(tables(project), ["edda_migrations"]);
 
-    step(3, "restoring the mode lets the queue run (criterion 6)");
+    step(3, "restoring the mode lets the queue run");
     drop(_restored);
     assert_eq!(
         std::fs::metadata(&blocked)
@@ -404,14 +372,12 @@ fn unwritable_sql_file_exits_8() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
-            ("0002_add_posts", false, false),
+            ("0001_add_users.sql", false, false),
+            ("0002_add_posts.sql", false, false),
         ],
     );
 }
 
-/// Req 40: SIGINT during apply leaves 130, no row for the migration it was working on, no
-/// `applied` line naming it, and the already-committed rows intact.
 #[test]
 fn interrupt_mid_apply_exits_130() {
     let _timer = Timer::start("interrupt_mid_apply_exits_130");
@@ -427,12 +393,15 @@ fn interrupt_mid_apply_exits_130() {
     assert_code(&greenfield.apply(&[]), 0);
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users", false, false)],
+        &[
+            (MIGRATOR, false, false),
+            ("0001_add_users.sql", false, false),
+        ],
     );
-    let interrupted = "0002_add_posts";
+    let interrupted = "0002_add_posts.sql";
     project.write_migration(
         Folder::Migrations,
-        &format!("{interrupted}.sql"),
+        interrupted,
         "CREATE TABLE posts (id INTEGER);\n",
     );
 
@@ -490,13 +459,14 @@ fn interrupt_mid_apply_exits_130() {
     );
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users", false, false)],
+        &[
+            (MIGRATOR, false, false),
+            ("0001_add_users.sql", false, false),
+        ],
     );
     assert_eq!(tables(project), ["edda_migrations", "users"]);
 }
 
-/// Req 21: one stray file in `migrations/` blocks the folder — exit 8 naming it, for every
-/// command that scans, with no row written.
 #[test]
 fn non_sql_file_blocks_the_folder() {
     let greenfield = Greenfield::new();
@@ -529,10 +499,7 @@ fn non_sql_file_blocks_the_folder() {
     assert_eq!(tables(project), ["edda_migrations"]);
 }
 
-// --------------------------------------------------------------------------- helpers
-
-/// `edda <args>` in the project with one extra environment variable: the A24 hooks are
-/// per-run, so they must not leak into the harness commands of the same test.
+/// The test hooks are per-run, so they must not leak into the harness commands.
 fn edda_with_env(project: &Project, args: &[&str], (key, value): (&str, &str)) -> Output {
     edda_command()
         .current_dir(project.path())
@@ -542,7 +509,6 @@ fn edda_with_env(project: &Project, args: &[&str], (key, value): (&str, &str)) -
         .unwrap_or_else(|err| panic!("`edda {}` failed to start: {err}", args.join(" ")))
 }
 
-/// Every path under the project root, relative and sorted, as one string.
 fn snapshot(project: &Project) -> String {
     let mut paths = Vec::new();
     collect(project.path(), project.path(), &mut paths);
@@ -574,7 +540,6 @@ fn assert_listing_unchanged(command: &str, before: &str, after: &str) {
     );
 }
 
-/// The `name` of every element of a report array (`drift`, `migrations`, ...).
 fn json_names(entries: &Value) -> Vec<String> {
     entries
         .as_array()
@@ -589,7 +554,6 @@ fn json_names(entries: &Value) -> Vec<String> {
         .collect()
 }
 
-/// User tables of the project database, oldest name first; SQLite internals excluded.
 fn tables(project: &Project) -> Vec<String> {
     let conn = connection(project);
     let mut stmt = conn
@@ -617,7 +581,6 @@ fn connection(project: &Project) -> Connection {
     Connection::open(&path).unwrap_or_else(|err| panic!("open `{}`: {err}", path.display()))
 }
 
-/// The mode `Project::write_migration` leaves a `.sql` file in.
 const READABLE: u32 = 0o644;
 
 /// Restores a file mode on drop, so a failed assertion cannot leave a temp dir behind.

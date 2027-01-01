@@ -1,29 +1,23 @@
-//! `edda list` — the local migration set across the three folders (Design 5; Req 21).
-//!
-//! `list` reads files and nothing else: it never resolves a backend and never opens a
-//! connection (Design 5.c), so it reports the same project whether the database exists,
-//! is empty, or is unreachable.
+//! `list` never opens a connection, so it reports the same project whether the
+//! database exists, is empty, or is unreachable.
 
 use crate::config::{CommandId, Context};
 use crate::error::{Error, ErrorCode, Result};
 use crate::migration::scan::{ALL_FOLDERS, Entry, Folder, Inventory};
 use crate::output::{self, Printer, Table};
 
-/// What an initialized project with no migration files prints (Design 5.b).
 const NO_MIGRATIONS: &str = "no migrations found";
 
-/// `edda list` — scans the folders and renders them as a table or as JSON (A21).
-pub fn list(json: bool) -> Result<()> {
+pub fn list(env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let (config, root) = Context::for_command(CommandId::List, &cwd)?;
+    let (config, root) = Context::for_command(CommandId::List, &cwd, env)?;
     let inventory = Inventory::scan(&root, &config).map_err(map_scan_error)?;
 
     Printer::stdout(json).result(&list_text(&inventory), output::list_json(&inventory));
     Ok(())
 }
 
-/// The table of Design 5.b, or the empty-project notice above its header.
 fn list_text(inventory: &Inventory) -> String {
     let table = list_table(inventory);
     if table.is_empty() {
@@ -33,8 +27,6 @@ fn list_text(inventory: &Inventory) -> String {
     table.render()
 }
 
-/// Rows ordered by `(folder rank, index)`, which is [`ALL_FOLDERS`] order over the
-/// already-sorted folders of the inventory.
 fn list_table(inventory: &Inventory) -> Table {
     let mut table = Table::new(["FOLDER", "INDEX", "NAME", "KIND"]);
     for folder in ALL_FOLDERS {
@@ -59,9 +51,8 @@ fn entries_of(inventory: &Inventory, folder: Folder) -> &[Entry] {
     }
 }
 
-/// Keeps a scan failure inside the surface of Design 5.c as read by A23: a layout that
-/// does not exist is initialization (4), anything the folders hold that `edda` cannot
-/// use is I/O (8), and no other code can escape `list`.
+/// A missing layout is 4 and anything else the folders hold that edda cannot use is 8;
+/// no other code escapes `list` (A23).
 fn map_scan_error(error: Error) -> Error {
     match error.code {
         ErrorCode::E_NOT_INITIALIZED | ErrorCode::E_IO => error,
@@ -150,12 +141,12 @@ mod tests {
             value,
             json!({
                 "ok": true,
-                "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+                "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
                 "transitions": [{
-                    "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                    "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
                 }],
                 "finalizations": [{
-                    "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                    "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
                 }],
             })
         );
@@ -192,7 +183,6 @@ mod tests {
         }
     }
 
-    /// One column of the data rows of a rendered table.
     fn data_columns(text: &str, column: usize) -> Vec<&str> {
         text.lines()
             .skip(2)

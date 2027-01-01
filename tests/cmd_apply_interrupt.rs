@@ -1,9 +1,3 @@
-//! `edda apply` interrupt handling (T408; Req 40).
-//!
-//! `EDDA_TEST_BLOCK_MS` (T005, A24) holds the process before dispatch, giving a
-//! deterministic window to deliver a real SIGINT: the run must leave 130 and log
-//! nothing that did not run to completion.
-
 mod common;
 
 use std::process::{Command, Output, Stdio};
@@ -13,7 +7,7 @@ use common::{Folder, Project, assert_code, edda, stderr_str};
 use rusqlite::Connection;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
 const BLOCK_MS: &str = "EDDA_TEST_BLOCK_MS";
 /// Long enough that the signal cannot race the block expiring.
@@ -22,9 +16,6 @@ const LONG_BLOCK: &str = "5000";
 mod apply_failure {
     use super::*;
 
-    /// Criterion 8 (Req 40): SIGINT on an apply with one pending migration exits 130,
-    /// writes no row for the interrupted migration, and announces no `applied` line —
-    /// while the row already in the table survives.
     #[test]
     fn sigint_exits_130_without_logging() {
         let project = initialised();
@@ -45,8 +36,8 @@ mod apply_failure {
             .spawn()
             .expect("`edda apply` failed to start");
 
-        // The process has to be alive inside the block when the signal lands, else the
-        // assertion would only prove that `edda apply` finishes on its own.
+        // The process must be alive inside the block when the signal lands, else this would
+        // only prove that `edda apply` finishes on its own.
         std::thread::sleep(Duration::from_millis(500));
         assert!(
             child
@@ -91,8 +82,6 @@ mod apply_failure {
     }
 }
 
-/// An initialized project whose database holds the migrations table and the committed
-/// `0000_init_migrator` row (as in `cmd_apply_base.rs`).
 fn initialised() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);

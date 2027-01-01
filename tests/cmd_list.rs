@@ -1,5 +1,3 @@
-//! `edda list` across the three folders (T411; Design 5.a-5.c, Req 21).
-
 mod common;
 
 use common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
@@ -9,12 +7,10 @@ use serde_json::json;
 const CONFIG: &str = "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./dev.db } }\n";
 const SQL: &str = "SELECT 1;\n";
 
-/// A project with `edda.yaml` and the three folders, holding no migrations.
 fn initialized() -> Project {
     with_folders(Project::with_config(CONFIG))
 }
 
-/// Creates the three migration folders, which is all an initialized layout is.
 fn with_folders(project: Project) -> Project {
     for folder in [MIGRATIONS_FOLDER, TRANSITION_FOLDER, FINALIZATION_FOLDER] {
         std::fs::create_dir_all(project.path().join(folder)).expect("create migrations folder");
@@ -23,7 +19,6 @@ fn with_folders(project: Project) -> Project {
     project
 }
 
-/// One file in every folder.
 fn one_per_folder() -> Project {
     let project = initialized();
     project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
@@ -41,7 +36,6 @@ fn one_per_folder() -> Project {
     project
 }
 
-/// The data rows of the ASCII table, i.e. everything below the header and `-` rule.
 fn data_rows(output: &std::process::Output) -> Vec<Vec<String>> {
     stdout_lines(output)
         .into_iter()
@@ -128,12 +122,12 @@ fn json_matches_spec_shape() {
         value,
         json!({
             "ok": true,
-            "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+            "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
             "transitions": [{
-                "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
             }],
             "finalizations": [{
-                "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
             }],
         })
     );
@@ -153,8 +147,7 @@ fn json_empty_project_has_three_empty_arrays() {
 
 #[test]
 fn never_opens_the_database() {
-    // A `sqlite.path` no connection can reach: `apply` exits 9 here (Req 39), and
-    // `list` still reports the folders, because it never connects (Design 5.c).
+    // `apply` would exit 9 against this path; `list` never connects, so it still reports.
     let project = with_folders(Project::with_config(
         "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./absent/dir/dev.db } }\n",
     ));
@@ -168,7 +161,7 @@ fn never_opens_the_database() {
         vec![vec![
             "migrations".to_string(),
             "0001".to_string(),
-            "0001_add_users".to_string(),
+            "0001_add_users.sql".to_string(),
             "migration".to_string()
         ]]
     );

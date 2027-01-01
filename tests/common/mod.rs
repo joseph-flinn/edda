@@ -1,7 +1,3 @@
-//! Shared fixture harness for integration tests (T004): an isolated project dir,
-//! a command runner, and JSON/output assertions. Every path derives from the
-//! `TempDir`, so tests never touch the repository working tree.
-
 // Each integration target exercises a subset of the harness.
 #![allow(dead_code)]
 
@@ -17,7 +13,6 @@ const CONFIG_FILE: &str = "edda.yaml";
 const SQLITE_FILE: &str = "dev.db";
 const MIGRATIONS_TABLE: &str = "edda_migrations";
 
-/// A migrations folder, typed so a typo is a compile error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Folder {
     Migrations,
@@ -35,8 +30,6 @@ impl Folder {
     }
 }
 
-/// Sorted `.sql` file names of the three migrations folders; a missing folder
-/// reads as an empty list.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FolderList {
     pub migrations: Vec<String>,
@@ -44,7 +37,6 @@ pub struct FolderList {
     pub finalization_migrations: Vec<String>,
 }
 
-/// A throwaway project directory that `edda` commands run in.
 pub struct Project {
     dir: tempfile::TempDir,
 }
@@ -56,26 +48,22 @@ impl Default for Project {
 }
 
 impl Project {
-    /// Empty project dir: no `edda.yaml`, no migrations folders.
     pub fn new() -> Self {
         Self {
             dir: tempfile::tempdir().expect("create temp project dir"),
         }
     }
 
-    /// Project dir containing an `edda.yaml` with the given contents.
     pub fn with_config(yaml: &str) -> Self {
         let project = Self::new();
         std::fs::write(project.path().join(CONFIG_FILE), yaml).expect("write edda.yaml");
         project
     }
 
-    /// Project root — the dir commands should run in.
     pub fn path(&self) -> &Path {
         self.dir.path()
     }
 
-    /// `<project>/dev.db`, the path tests point `database.sqlite.path` at.
     pub fn sqlite_path(&self) -> PathBuf {
         self.path().join(SQLITE_FILE)
     }
@@ -98,8 +86,6 @@ impl Project {
         }
     }
 
-    /// `(name, is_transition, in_transition_state)` rows of `edda_migrations`,
-    /// sorted by name; panics with a readable message if the table is absent.
     pub fn table_rows(&self) -> Vec<(String, String, String)> {
         let path = self.sqlite_path();
         let conn = Connection::open(&path)
@@ -142,11 +128,13 @@ fn sorted_file_names(root: &Path, folder: Folder) -> Vec<String> {
     names
 }
 
-/// Runs `edda <args>` with the project dir as cwd and returns the output.
 pub fn edda(project_dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)
         .args(args)
+        // A developer's real D1 token must never reach a test run.
+        .env_remove(edda::config::DEFAULT_D1_TOKEN_ENV)
+        .env_remove(edda::config::D1_API_BASE_TEST_ENV)
         .output()
         .unwrap_or_else(|err| panic!("`edda {}` failed to start: {err}", args.join(" ")))
 }

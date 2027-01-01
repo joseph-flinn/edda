@@ -71,22 +71,46 @@ cargo test --test e2e_sqlite
 ```
 
 Scenarios live in `tests/e2e/` (`greenfield.rs`, `brownfield.rs`, `failures.rs`,
-`smoke.rs`), so adding a scenario never touches `Cargo.toml`. SQLite only:
-Postgres and D1 are `[future]` backends (Req 5, 6, A10), so their suites arrive
-with their backends.
+`smoke.rs`), so adding a scenario never touches `Cargo.toml`.
+
+D1 has its own target, which runs the binary against a local HTTP stub of the D1
+API (`tests/d1_stub/`) backed by `edda::db::d1::fake::FakeTransport`, so it needs
+no network (Tech Note 5):
+
+```sh
+cargo test --test e2e_d1
+```
+
+One test in it, `live_lifecycle_against_a_throwaway_database`, reaches a real D1
+database. `cargo test` skips it; run it by hand against a database you can throw
+away:
+
+```sh
+EDDA_D1_LIVE=1 EDDA_D1_ACCOUNT_ID=<account> EDDA_D1_DATABASE=<name> \
+  CLOUDFLARE_API_TOKEN=<token> cargo test --test e2e_d1 -- --include-ignored live
+```
+
+Its tables carry the process id and are dropped at the end. `e2e_d1` also reads
+`tests/fixtures/blog-drip/` as a fixture: the 2023 prototype's own migration
+files, checked against the `blog-drip-dev` state in §9 of [the D1 API findings](d1-api-findings.md) (the prototype's table
+shape, names stored with `.sql`). Keep those files as they are. The transport alone is
+covered by `cargo test --test d1_http`, and `tests/backend_conformance.rs` runs the
+shared backend assertions for `d1::*` as well. Postgres is a `[future]` backend
+(Req 5, A10), so its suite arrives with it.
 
 ## Test-only environment hooks (A24)
 
-Two environment variables exist so that Req 34, 37, 38 and 40 can be tested
-deterministically without an unwritable disk or a hand-timed Ctrl-C. Both are
-inert when unset — the only state outside the test suite — and neither changes
-behaviour unless it names the exact step it is set to.
+These environment variables exist so that Req 34, 37, 38 and 40 can be tested
+deterministically without an unwritable disk or a hand-timed Ctrl-C, and so that
+D1 can be tested without a network. All are inert when unset — the only state
+outside the test suite — and none changes behaviour unless it is set.
 
 | Variable | Read by | Value | Effect |
 |----------|---------|-------|--------|
 | `EDDA_TEST_FAIL_AFTER` | `init` | `yaml`, `folders`, `sql` | Stops `init` right after that write step has landed, with `E_IO` (8), so the rollback of Req 38 is observable: nothing half-written survives. |
 | `EDDA_TEST_FAIL_AFTER` | `finalize` | `first-move`, `second-move` | Stops `finalize` after that rename, again `E_IO` (8), leaving no half-completed move between folders. |
 | `EDDA_TEST_FAIL_AFTER` | `apply` | a transition migration name | Stops `apply` between registering a transition and running it, the point that leaves `in_transition_state` set (Req 11, Design 2.f). |
+| `EDDA_TEST_D1_API_BASE` | `Config::d1_target` | a URL such as `http://127.0.0.1:PORT/client/v4` | Sends D1 requests there instead of `https://api.cloudflare.com/client/v4`, so `e2e_d1` can serve a mocked D1 API. The harness in `tests/common` removes it, and the real `CLOUDFLARE_API_TOKEN`, from every child process. |
 | `EDDA_TEST_BLOCK_MS` | `src/signal.rs`, before dispatch | milliseconds | Waits that long before running the command, giving a test a deterministic window to send a real `SIGINT`; the wait ends as soon as the interrupt arrives, so an interrupted run leaves 130 (Req 40) instead of running out its block. A non-numeric value is an `E_ERROR` that tells you to unset it. |
 
 Example — the SIGINT case, as `tests/cmd_apply_interrupt.rs` does it:

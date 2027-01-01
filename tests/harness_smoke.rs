@@ -1,6 +1,3 @@
-//! Smoke tests for the shared command harness (T004). They exercise every
-//! public piece of `tests/common/mod.rs` against throwaway temp dirs only.
-
 mod common;
 
 use common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
@@ -70,7 +67,7 @@ fn read_paths_of_missing_folders_is_empty() {
     assert!(paths.finalization_migrations.is_empty());
 }
 
-// T202 owns the canonical `edda_migrations` DDL template; reconcile this copy when T202 lands.
+// A copy of the DDL, so the harness is tested independently of the code under test.
 const CREATE_MIGRATIONS_TABLE: &str = "\
 CREATE TABLE edda_migrations (
     name TEXT UNIQUE PRIMARY KEY,
@@ -86,9 +83,9 @@ fn table_rows_returns_rows_sorted_by_name() {
     conn.execute_batch(CREATE_MIGRATIONS_TABLE)
         .expect("create edda_migrations");
     for (name, is_transition, in_transition_state) in [
-        ("0003_add_email", true, true),
-        ("0001_add_users", false, false),
-        ("0002_transition_0001_add_users", true, false),
+        ("0003_add_email.sql", true, true),
+        ("0001_add_users.sql", false, false),
+        ("0002_transition_0001_add_users.sql", true, false),
     ] {
         conn.execute(
             "INSERT INTO edda_migrations (name, is_transition, in_transition_state) \
@@ -102,24 +99,24 @@ fn table_rows_returns_rows_sorted_by_name() {
         project.table_rows(),
         vec![
             (
-                "0001_add_users".to_string(),
+                "0001_add_users.sql".to_string(),
                 "false".to_string(),
                 "false".to_string()
             ),
             (
-                "0002_transition_0001_add_users".to_string(),
+                "0002_transition_0001_add_users.sql".to_string(),
                 "true".to_string(),
                 "false".to_string()
             ),
             (
-                "0003_add_email".to_string(),
+                "0003_add_email.sql".to_string(),
                 "true".to_string(),
                 "true".to_string()
             ),
         ]
     );
 
-    // A11: applied_at comes from the column default; assert non-null, never a literal time.
+    // `applied_at` comes from the column default: assert non-null, never a literal time (A11).
     let null_applied_at: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM edda_migrations WHERE applied_at IS NULL",
@@ -168,7 +165,6 @@ fn edda_runs_in_the_project_dir_and_helpers_read_its_output() {
         "stderr: {}",
         stderr_str(&failure)
     );
-    // Usage errors must not create project state.
     assert_eq!(project.read_paths(), common::FolderList::default());
     assert!(!project.path().join("edda.yaml").exists());
 }

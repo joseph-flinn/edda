@@ -321,5 +321,5 @@ Req 26 (2 usage, 3 config, 8 I/O, 130 interrupted).
      backend: sqlite
      sqlite: { path: ./dev.db }
      postgres: { url_env: EDDA_DATABASE_URL}
-     d1: { account_id: "", database_name: "app", dev_suffix: "-dev"}
+     d1: { account_id: "", database_name: "app" }
    ```

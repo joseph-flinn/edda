@@ -1,15 +1,10 @@
-//! Integration tests for the command requirement matrix (T102): the config check is
-//! the same for every command, runs in the order A8 fixes (usage 2, then config 3),
-//! and nothing below it runs when the config decides (Req 30, Design 5.c, 6.c, 8).
-
 mod common;
 
 use std::path::Path;
 
 use common::{Project, assert_code, edda, stderr_str};
 
-/// One invocation per command whose row says `needs_config: true`, each with the
-/// arguments clap requires so a 3 cannot be a usage error in disguise.
+/// Each with the arguments clap requires, so a 3 cannot be a usage error in disguise.
 const CONFIG_COMMANDS: [&[&str]; 5] = [
     &["create", "add_orders"],
     &["apply"],
@@ -18,8 +13,7 @@ const CONFIG_COMMANDS: [&[&str]; 5] = [
     &["status"],
 ];
 
-/// A valid SQLite-only `edda.yaml`. The path names no real database: nothing in
-/// this file connects, and criterion 7 fails if anything does.
+/// The path names no real database: nothing in this file may connect.
 const SQLITE_YAML: &str = "\
 edda: 1
 dir: .
@@ -29,7 +23,6 @@ database:
   sqlite: { path: unused.db }
 ";
 
-/// A file that parses and holds a value `edda` cannot act on (Design 8.d).
 const BAD_TABLE_YAML: &str = "\
 edda: 1
 migration_table: \"1bad\"
@@ -43,7 +36,6 @@ mod unit {
 
     use edda::config::{Backend, CommandId, CommandReqs, Config, reqs_for};
 
-    /// Criterion 1: the table holds exactly the rows of Design 5.c, 6.c, 8.
     #[test]
     fn table_matches_spec() {
         let rows: [(CommandId, (bool, bool, bool)); 8] = [
@@ -70,8 +62,6 @@ mod unit {
         }
     }
 
-    /// Criterion 5 (Design 3.e): `-d` replaces the backend the file named, and moves
-    /// nothing else.
     #[test]
     fn backend_override_beats_the_file() {
         let from_file = Config::default_for_dir(Path::new("."));
@@ -91,8 +81,6 @@ mod unit {
     }
 }
 
-/// Criterion 2: with no `edda.yaml`, every command whose row needs one exits 3
-/// naming the file (Req 30).
 #[test]
 fn missing_config_stops_every_command_that_needs_it() {
     let project = Project::new();
@@ -109,8 +97,6 @@ fn missing_config_stops_every_command_that_needs_it() {
     }
 }
 
-/// Criterion 3: `version` and `--help` need no config, so an empty project does not
-/// stop them (Req 28, Design 9.c).
 #[test]
 fn version_and_help_succeed_without_a_config() {
     let project = Project::new();
@@ -126,9 +112,6 @@ fn version_and_help_succeed_without_a_config() {
     }
 }
 
-/// Criterion 4: a missing `edda.yaml` is what `edda init` is there to fix, so it may
-/// not be the reason `init` fails. Whatever else `init` does at this stage — the stub
-/// answers `E_ERROR` (1) — it is not 3.
 #[test]
 fn init_is_not_blocked_by_the_missing_config() {
     let project = Project::new();
@@ -144,22 +127,18 @@ fn init_is_not_blocked_by_the_missing_config() {
     );
 }
 
-/// Criterion 5 (A18): `-d postgres` overrides `backend: sqlite` and is answered by
-/// the backend check — code 9, message naming the backend, nothing written — while
-/// a value that is not a backend stays a usage error.
 #[test]
 fn create_backend_override_exits_backend_and_writes_nothing() {
     let project = Project::with_config(SQLITE_YAML);
 
-    for backend in ["postgres", "d1"] {
-        let output = edda(project.path(), &["create", "add_orders", "-d", backend]);
-        assert_code(&output, 9);
-        assert!(
-            stderr_str(&output).contains(backend),
-            "`edda create -d {backend}` must name the backend; stderr: {}",
-            stderr_str(&output)
-        );
-    }
+    let backend = "postgres";
+    let output = edda(project.path(), &["create", "add_orders", "-d", backend]);
+    assert_code(&output, 9);
+    assert!(
+        stderr_str(&output).contains(backend),
+        "`edda create -d {backend}` must name the backend; stderr: {}",
+        stderr_str(&output)
+    );
 
     // The file says `sqlite`, so only a flag that overrode it can produce 9.
     let sqlite_run = edda(project.path(), &["create", "add_orders", "-d", "sqlite"]);
@@ -193,8 +172,6 @@ fn create_backend_override_exits_backend_and_writes_nothing() {
     );
 }
 
-/// Criterion 6: an invalid value in `edda.yaml` is a config error for every command
-/// that reads it, and still not for the ones that do not (Req 30, Design 8.d).
 #[test]
 fn invalid_value_stops_every_command_that_reads_config() {
     let project = Project::with_config(BAD_TABLE_YAML);
@@ -213,8 +190,6 @@ fn invalid_value_stops_every_command_that_reads_config() {
     assert_code(&edda(project.path(), &["version"]), 0);
 }
 
-/// Criterion 7: `apply` and `status` need a database, but the config check comes
-/// first, so they stop before anything connects: no `.db` file, no path to one.
 #[test]
 fn database_commands_stop_before_connecting() {
     for project in [Project::new(), Project::with_config(BAD_TABLE_YAML)] {

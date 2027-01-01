@@ -1,9 +1,6 @@
-//! UTC timestamps, formatted the way migration header lines require (T300 grammar).
-//!
-//! The crate deliberately has no date/time dependency, so the civil-date conversion
-//! lives here (Howard Hinnant's `days_from_civil` algorithm).
+//! No date/time dependency: the civil-date conversion is Howard Hinnant's
+//! `days_from_civil`.
 
-/// Seconds since the Unix epoch.
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -11,7 +8,6 @@ pub fn unix_now() -> i64 {
         .unwrap_or_default()
 }
 
-/// `unix` seconds as `YYYY-MM-DDTHH:MM:SSZ` (UTC, second precision).
 pub fn format_utc(unix: i64) -> String {
     let days = unix.div_euclid(86_400);
     let secs = unix.rem_euclid(86_400);
@@ -24,7 +20,6 @@ pub fn format_utc(unix: i64) -> String {
     )
 }
 
-/// Now, in the format of [`format_utc`].
 pub fn now_utc() -> String {
     format_utc(unix_now())
 }

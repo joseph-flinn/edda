@@ -1,11 +1,9 @@
-//! Integration tests for the `edda` CLI surface (T003): `version`, `--help` and
-//! usage errors. Every case runs in an empty temp dir, so a command that read
-//! `edda.yaml` or created migration folders would be caught (Req 29, criterion 10).
+//! Every case runs in an empty temp dir, so a command that read `edda.yaml` or created
+//! migration folders would be caught.
 
 use assert_cmd::Command;
 use serde_json::Value;
 
-/// Empty temp dir that commands run in, checking on drop that nothing was written.
 struct Sandbox {
     dir: tempfile::TempDir,
 }
@@ -30,7 +28,6 @@ impl Sandbox {
         cmd
     }
 
-    /// Runs `args` and returns the exit code without asserting anything about it.
     fn code(&self, args: &[&str]) -> i32 {
         let output = self
             .edda()
@@ -53,7 +50,7 @@ impl Sandbox {
         ] {
             assert!(
                 !path.join(name).exists(),
-                "`edda` created `{}`; usage, help and version never touch config (Req 29)",
+                "`edda` created `{}`; usage, help and version never touch config",
                 path.join(name).display()
             );
         }
@@ -73,7 +70,6 @@ impl Drop for Sandbox {
     }
 }
 
-/// Criterion 1: `edda version` prints `edda <semver>` and exits 0.
 #[test]
 fn version_prints_the_binary_version() {
     let sandbox = Sandbox::new();
@@ -89,7 +85,6 @@ fn version_prints_the_binary_version() {
         .stderr("");
 }
 
-/// Criterion 1b: `edda version --json` prints exactly the A21 object (A21).
 #[test]
 fn version_json_is_the_a21_object() {
     let sandbox = Sandbox::new();
@@ -125,7 +120,6 @@ fn version_json_is_the_a21_object() {
     );
 }
 
-/// A21 puts `--json` on every subcommand, so it also works before the subcommand.
 #[test]
 fn json_before_the_subcommand_prints_the_same_object() {
     let sandbox = Sandbox::new();
@@ -141,7 +135,6 @@ fn json_before_the_subcommand_prints_the_same_object() {
         ));
 }
 
-/// Criterion 2: `edda --help` exits 0 and names every subcommand.
 #[test]
 fn help_lists_every_subcommand() {
     let sandbox = Sandbox::new();
@@ -165,7 +158,6 @@ fn help_lists_every_subcommand() {
         .stdout(predicates::str::contains("--json"));
 }
 
-/// Criterion 3: `edda` with no args is a usage error.
 #[test]
 fn no_args_exits_2() {
     let sandbox = Sandbox::new();
@@ -178,7 +170,6 @@ fn no_args_exits_2() {
         .stderr(predicates::str::contains("Usage: edda"));
 }
 
-/// Criterion 4: an unknown command is a usage error.
 #[test]
 fn unknown_command_exits_2() {
     let sandbox = Sandbox::new();
@@ -192,7 +183,6 @@ fn unknown_command_exits_2() {
         .stderr(predicates::str::contains("bogus"));
 }
 
-/// Criterion 5: an unknown flag is a usage error.
 #[test]
 fn unknown_flag_exits_2() {
     let sandbox = Sandbox::new();
@@ -206,7 +196,6 @@ fn unknown_flag_exits_2() {
         .stderr(predicates::str::contains("--bogus-flag"));
 }
 
-/// Criterion 6: `finalize` requires its `<ID>`.
 #[test]
 fn missing_required_argument_exits_2() {
     let sandbox = Sandbox::new();
@@ -219,8 +208,8 @@ fn missing_required_argument_exits_2() {
         .stdout("")
         .stderr(predicates::str::contains("ID"));
 
-    // With an ID the parser is satisfied, so usage checking stops and the next check
-    // in A20's order (config, exit 3) is what remains in an empty project.
+    // With an ID the parser is satisfied, so the next check in the A20 order (config, 3)
+    // is what remains in an empty project.
     sandbox
         .edda()
         .args(["finalize", "0007"])
@@ -229,7 +218,6 @@ fn missing_required_argument_exits_2() {
         .stdout("");
 }
 
-/// Criterion 7: `-d` accepts only the supported backends.
 #[test]
 fn invalid_backend_value_exits_2() {
     let sandbox = Sandbox::new();
@@ -252,7 +240,6 @@ fn invalid_backend_value_exits_2() {
     }
 }
 
-/// Criterion 8: `-t` without `-f` is a usage error, decided before config.
 #[test]
 fn transition_migration_without_finalization_exits_2() {
     let sandbox = Sandbox::new();
@@ -280,7 +267,6 @@ fn transition_migration_without_finalization_exits_2() {
     }
 }
 
-/// Criterion 9: help exits 0 at the top level and for every subcommand.
 #[test]
 fn help_exits_zero_everywhere() {
     let sandbox = Sandbox::new();
@@ -310,8 +296,6 @@ fn help_exits_zero_everywhere() {
     }
 }
 
-/// A21: `--json` is accepted by every subcommand, and accepting it never means
-/// config was read.
 #[test]
 fn json_is_accepted_by_every_subcommand() {
     let sandbox = Sandbox::new();
@@ -329,10 +313,6 @@ fn json_is_accepted_by_every_subcommand() {
     }
 }
 
-/// Criterion 10: none of the criteria 1-9 scenarios (version, help and usage errors)
-/// exits 3, and none writes `edda.yaml` or a migrations folder. Commands that require
-/// configuration exit 3 by design (Req 30, A20) and are covered in
-/// `tests/config_matrix.rs`, so they are not listed here.
 #[test]
 fn no_scenario_reads_config_or_writes_files() {
     let sandbox = Sandbox::new();
@@ -362,8 +342,6 @@ fn no_scenario_reads_config_or_writes_files() {
     sandbox.assert_untouched();
 }
 
-/// Req 29 again, at the two arguments clap cannot judge: a missing `create` name and a
-/// `finalize` ID that is not an index are usage errors, decided before `edda.yaml` exists.
 #[test]
 fn argument_level_usage_errors_exit_two_without_a_config() {
     let sandbox = Sandbox::new();

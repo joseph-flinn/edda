@@ -1,5 +1,3 @@
-//! `edda init` on a greenfield project (T400; Design 1.a-1.e, Req 17).
-
 mod common;
 
 use std::path::Path;
@@ -13,7 +11,6 @@ const CONFIG_FILE: &str = "edda.yaml";
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
 const HEADER_PREFIX: &str = "-- Migration number: 0000        ";
 
-/// Every path below `root`, `/`-suffixed for directories, sorted.
 fn snapshot(root: &Path) -> Vec<String> {
     let mut paths = Vec::new();
     collect(root, root, &mut paths);
@@ -45,7 +42,6 @@ fn read(project: &Project, relative: &str) -> String {
         .unwrap_or_else(|err| panic!("read `{relative}`: {err}"))
 }
 
-/// A `YYYY-MM-DDTHH:MM:SSZ` timestamp, second precision, no fractional part.
 fn is_utc_timestamp(value: &str) -> bool {
     let bytes = value.as_bytes();
     let digits_at = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
@@ -203,8 +199,6 @@ mod init_greenfield {
         );
     }
 
-    /// Req 30 through the flag: `--dir` is a `dir` value like any other, so an escaping
-    /// or absolute one is a config error decided before anything is written.
     #[test]
     fn rejects_a_dir_flag_that_leaves_the_project_root() {
         for dir in ["../outside", "..", "/etc", "inside/../.."] {

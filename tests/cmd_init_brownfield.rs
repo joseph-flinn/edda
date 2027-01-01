@@ -1,5 +1,3 @@
-//! `edda init` on a brownfield project (T401; Design 1.d, 1.f; Req 10-12, 14; A16).
-
 mod common;
 
 use common::{Folder, Project, assert_code, edda, stderr_str};
@@ -19,7 +17,6 @@ fn file_names(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// The `*_init_migrator.sql` file `init` wrote into `migrations/`.
 fn generated(project: &Project) -> String {
     let mut migrators: Vec<String> = file_names(&project.path().join("migrations"))
         .into_iter()
@@ -38,7 +35,6 @@ fn generated(project: &Project) -> String {
     std::fs::read_to_string(path).expect("read the generated migrator")
 }
 
-/// The seed statements of the generated file, in the order the file holds them.
 fn insert_statements(project: &Project) -> Vec<String> {
     generated(project)
         .lines()
@@ -55,8 +51,6 @@ fn assert_migrator_named(project: &Project, expected: &str) {
     );
 }
 
-/// Runs every statement of the generated file against a throwaway database and returns
-/// the rows the migrations table holds afterwards, oldest name first.
 fn apply_generated_file(project: &Project, sql: &str) -> Vec<MigrationRow> {
     let backend = SqliteBackend::create(&project.sqlite_path()).expect("create a temp database");
     backend
@@ -120,8 +114,8 @@ mod init_brownfield {
         assert_eq!(
             insert_statements(&project),
             [
-                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_a', FALSE, FALSE);",
-                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0002_b', FALSE, FALSE);",
+                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_a.sql', FALSE, FALSE);",
+                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0002_b.sql', FALSE, FALSE);",
             ]
         );
     }
@@ -136,7 +130,7 @@ mod init_brownfield {
 
         let text = generated(&project);
         assert!(
-            text.contains("VALUES ('0002_transition_0001_a', TRUE, TRUE);"),
+            text.contains("VALUES ('0002_transition_0001_a.sql', TRUE, TRUE);"),
             "{text}"
         );
     }
@@ -151,7 +145,7 @@ mod init_brownfield {
 
         let text = generated(&project);
         assert!(
-            !text.contains("0009_finalize_0001_a"),
+            !text.contains("0009_finalize_0001_a.sql"),
             "a finalization was seeded: {text}"
         );
         assert_migrator_named(&project, "0002_init_migrator.sql");
@@ -171,9 +165,9 @@ mod init_brownfield {
         assert_eq!(
             rows,
             [
-                seed("0001_a", false, false),
-                seed("0002_b", false, false),
-                seed("0003_transition_0002_b", true, true),
+                seed("0001_a.sql", false, false),
+                seed("0002_b.sql", false, false),
+                seed("0003_transition_0002_b.sql", true, true),
             ]
         );
     }
@@ -212,4 +206,122 @@ mod init_brownfield {
         assert_code(&output, 0);
         assert_eq!(stderr_str(&output), "");
     }
+}
+
+const D1_YAML: &str =
+    "edda: 1\ndatabase: { backend: d1, d1: { account_id: acct, database_name: app } }\n";
+
+fn wrangler_project() -> Project {
+    let project = Project::with_config(D1_YAML);
+    project.write_migration(MIGRATIONS, "0000_a.sql", "CREATE TABLE a (x);\n");
+    project.write_migration(MIGRATIONS, "0001_b.sql", "CREATE TABLE b (x);\n");
+    project
+}
+
+#[test]
+fn import_replaces_plain_seed_rows() {
+    let project = wrangler_project();
+
+    let output = edda(project.path(), &["init", "--import-wrangler"]);
+
+    assert_code(&output, 0);
+    let sql = generated(&project);
+    assert_eq!(sql.matches("INSERT OR IGNORE").count(), 1, "{sql}");
+    assert!(sql.contains("FROM d1_migrations"), "{sql}");
+    assert!(!sql.contains("VALUES ('0000_a.sql'"), "{sql}");
+    assert!(!sql.contains("VALUES ('0001_b.sql'"), "{sql}");
+    assert!(stderr_str(&output).contains("wrangler d1 migrations apply"));
+}
+
+#[test]
+fn import_custom_table() {
+    let project = wrangler_project();
+
+    assert_code(
+        &edda(project.path(), &["init", "--import-wrangler=my_migrations"]),
+        0,
+    );
+
+    assert!(generated(&project).contains("FROM my_migrations"));
+}
+
+#[test]
+fn import_only_applied() {
+    let project = wrangler_project();
+    project.write_migration(MIGRATIONS, "0002_c.sql", "CREATE TABLE c (x);\n");
+    assert_code(&edda(project.path(), &["init", "--import-wrangler"]), 0);
+
+    let db_path = project.path().join("wrangler.db");
+    let db = SqliteBackend::create(&db_path).expect("create the database");
+    db.connection()
+        .execute_batch(
+            "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE);
+             INSERT INTO d1_migrations (name) VALUES ('0000_a.sql'), ('0001_B.SQL');",
+        )
+        .unwrap();
+    db.connection()
+        .execute_batch(&generated(&project))
+        .expect("apply the migrator");
+
+    let rows = db.applied_rows().unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            MigrationRow::new("0000_a.sql", false, false),
+            MigrationRow::new("0001_b.sql", false, false),
+        ]
+    );
+
+    let config = edda::config::Config::load(&project.path().join("edda.yaml")).unwrap();
+    let inventory = edda::migration::scan::Inventory::scan(project.path(), &config).unwrap();
+    let plan = edda::plan::Plan::build(&inventory, &rows).unwrap();
+    let pending: Vec<&str> = plan.migrations.iter().map(|m| m.name.as_str()).collect();
+    assert!(pending.contains(&"0002_c.sql"), "{pending:?}");
+    assert!(
+        !pending.contains(&"0000_a.sql") && !pending.contains(&"0001_b.sql"),
+        "{pending:?}"
+    );
+}
+
+#[test]
+fn import_still_seeds_transitions() {
+    let project = wrangler_project();
+    project.write_migration(TRANSITIONS, "0002_transition_0001_b.sql", "SELECT 1;\n");
+
+    assert_code(&edda(project.path(), &["init", "--import-wrangler"]), 0);
+
+    assert!(
+        generated(&project).contains("VALUES ('0002_transition_0001_b.sql', TRUE, TRUE)"),
+        "{}",
+        generated(&project)
+    );
+}
+
+#[test]
+fn import_needs_d1() {
+    let project = Project::new();
+
+    let output = edda(project.path(), &["init", "--import-wrangler"]);
+
+    assert_code(&output, 3);
+    assert!(stderr_str(&output).contains("database.backend"));
+    assert!(!project.path().join("migrations").exists());
+}
+
+#[test]
+fn import_bad_table_is_usage_error() {
+    let project = wrangler_project();
+
+    assert_code(
+        &edda(project.path(), &["init", "--import-wrangler=x;drop"]),
+        2,
+    );
+}
+
+#[test]
+fn init_opens_no_connection() {
+    let project = wrangler_project();
+
+    // The harness runs with the D1 token env var removed, so a connect would exit 9.
+    assert_code(&edda(project.path(), &["init", "--import-wrangler"]), 0);
 }

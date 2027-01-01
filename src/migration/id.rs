@@ -1,38 +1,24 @@
-//! `next_id` allocation and the 9999 guard (Req 13, 14, 18, 37; Design 1.d, 3.i, 4.f; A4, A14).
-//!
-//! Both `next_id` and [`allocate`] are pure functions of the [`Inventory`] `scan` read from
-//! disk, so `init`, `create` and `finalize` compute one and the same index without touching
-//! the database or the filesystem.
-
 use crate::error::{Error, ErrorCode, Result};
 use crate::migration::name::MigrationName;
 use crate::migration::scan::Inventory;
 
-/// The highest index a `{NNNN}_` file prefix can hold (Req 18).
 pub const MAX_ID: u16 = 9999;
 
-/// The index the next file written takes: the highest counted index plus one, or `0` when
-/// neither `migrations/` nor `transition_migrations/` holds one (Req 14, A4).
-///
-/// Files still in `finalization_migrations/` are not counted (Req 12); once `finalize` moves
-/// one into `migrations/` it counts like any other migration (Req 25).
+/// Files still in `finalization_migrations/` are not counted; once `finalize` moves one
+/// into `migrations/` it counts like any other migration (A4).
 pub fn next_id(inv: &Inventory) -> u16 {
     inv.max_index().map_or(0, |highest| highest + 1)
 }
 
-/// [`next_id`], or `E_ID_SPACE_EXHAUSTED` when it would exceed [`MAX_ID`]. Callers call this
-/// before they write or move any file (Req 18, 37).
+/// Callers call this before they write or move any file.
 pub fn allocate(inv: &Inventory) -> Result<u16> {
     within_ceiling(next_id(inv))
 }
 
-/// The index of a transition migration on `base`: one greater than its `migrations/`
-/// counterpart (Req 14, Design 3.d), with the same ceiling as [`allocate`].
 pub fn transition_id_for(base: u16) -> Result<u16> {
     within_ceiling(MigrationName::next_transition_index(base))
 }
 
-/// An index as it appears in a file prefix: `format_id(7) == "0007"` (A4).
 pub fn format_id(id: u16) -> String {
     format!("{id:04}")
 }

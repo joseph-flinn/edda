@@ -7,13 +7,15 @@ edition = "2024"
 name = "edda"
 path = "src/main.rs"
 
-# E2E suite (Req 7, 8, 15): its own test target so it can run apart from the unit tests
-# (`cargo test --test e2e_sqlite`). SQLite only — Postgres and D1 are `[future]` backends
-# (Req 5/6, A10), so their suites arrive with their backends (Tech Note 4/5).
-# Scenarios live in tests/e2e/, so adding one never touches this manifest.
+# Separate targets so each E2E suite can run on its own.
 [[test]]
 name = "e2e_sqlite"
 path = "tests/e2e_sqlite.rs"
+harness = true
+
+[[test]]
+name = "e2e_d1"
+path = "tests/e2e_d1.rs"
 harness = true
 
 [dependencies]
@@ -24,12 +26,9 @@ serde_yaml_ng = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 thiserror = "2"
 ctrlc = "3.5.4"
+ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
-
-[lints.cargo]
-# Cargo 1.100 warns on manifest deps no target imports yet; these are used by later tasks.
-unused_dependencies = "allow"

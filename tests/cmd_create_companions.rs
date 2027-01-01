@@ -1,6 +1,3 @@
-//! `edda create -f`/`-t` write the base, transition and finalization trio with the
-//! naming of Req 23/24 and Design 3.c/3.d/3.h (T404).
-
 mod common;
 
 use std::process::Output;
@@ -8,7 +5,6 @@ use std::process::Output;
 use common::{Folder, Project, assert_code, edda, stderr_str};
 use edda::migration::name::{Kind, MigrationName};
 
-/// A project `edda init` laid out, so the next index is `0001`.
 fn initialized() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
@@ -30,7 +26,6 @@ fn both_streams(output: &Output) -> String {
     if err.is_empty() { out } else { out + &err }
 }
 
-/// The three folders, as one `(folder, file name)` list.
 fn created_files(project: &Project) -> Vec<(Folder, String)> {
     let folders = project.read_paths();
     [
@@ -49,7 +44,6 @@ fn created_files(project: &Project) -> Vec<(Folder, String)> {
 mod create_f {
     use super::*;
 
-    /// Criterion 1: base `0001` and its finalization at the next index (Req 24, A14).
     #[test]
     fn writes_finalize_file() {
         let project = initialized();
@@ -72,7 +66,6 @@ mod create_f {
         );
     }
 
-    /// Criterion 2: the user is told the finalization migration exists (Design 3.c).
     #[test]
     fn alerts_about_finalization() {
         let project = initialized();
@@ -91,7 +84,6 @@ mod create_f {
 mod create_t {
     use super::*;
 
-    /// Criterion 3: one run lays out the whole trio (Req 23, 24; A14).
     #[test]
     fn writes_all_three_files() {
         let project = initialized();
@@ -114,8 +106,6 @@ mod create_t {
         );
     }
 
-    /// Criterion 4: the transition index is exactly one above the base it names
-    /// (Req 14, 23).
     #[test]
     fn transition_index_is_base_plus_one() {
         let project = initialized();
@@ -135,7 +125,6 @@ mod create_t {
         assert_eq!(parsed.slug, "add_users");
     }
 
-    /// Criterion 6: both companions are announced (Design 3.d).
     #[test]
     fn alerts_about_both_files() {
         let project = initialized();
@@ -152,8 +141,6 @@ mod create_t {
         );
     }
 
-    /// Criterion 7: a transition without `--no-transaction` is reminded about it
-    /// (Design 3.h), and passing the flag silences the reminder.
     #[test]
     fn reminds_about_no_transaction_when_absent() {
         let reminded = create(&initialized(), &["add_users", "-t", "-f"]);
@@ -172,7 +159,6 @@ mod create_t {
     }
 }
 
-/// Criterion 5: `-t` alone is a usage error that writes nothing anywhere (Design 3.d).
 #[test]
 fn create_t_without_f_exits_2() {
     let project = initialized();
@@ -200,7 +186,6 @@ fn create_t_without_f_exits_2() {
 mod create_companions {
     use super::*;
 
-    /// Criterion 8: every created name parses, and each kind sits in its own folder.
     #[test]
     fn all_names_match_grammar() {
         let project = initialized();
@@ -222,8 +207,6 @@ mod create_companions {
         }
     }
 
-    /// Criterion 9: the 9999 ceiling is decided before anything survives the run
-    /// (Req 18, 37).
     #[test]
     fn id_exhausted_writes_nothing() {
         let project = initialized();
@@ -240,12 +223,11 @@ mod create_companions {
         );
     }
 
-    /// The all-or-nothing rule of Req 38, for a companion that cannot be written.
     #[test]
     fn a_failed_companion_removes_the_files_of_the_run() {
         let project = initialized();
-        // The scan ignores directories, so the transition index stays free while the
-        // path it would write is taken.
+        // The scan ignores directories, so the transition index stays free while its path is
+        // taken.
         project.write_migration(Folder::Migrations, "0001_keep_me.sql", "SELECT 1;\n");
         std::fs::create_dir(
             project

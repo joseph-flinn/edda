@@ -1,8 +1,3 @@
-//! Process entry point: run the CLI, report the failure through the printer of the
-//! format that run asked for, and exit with the code of its error — `E_INTERRUPTED`
-//! therefore leaves 130, and a `--json` run leaves one error object on stdout
-//! (Req 26, Req 40, Req 41).
-
 use std::ffi::{OsStr, OsString};
 
 use edda::error::ExitCode;
@@ -18,15 +13,12 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// The `--json` of a run that never reached a parsed `Cli`: a clap usage error, or any
-/// failure raised before the dispatcher hands the flag to a command. Reading argv is the
-/// only way such a run can still owe stdout its one object (Req 41).
+/// A usage error fails before `--json` is parsed, yet still owes stdout one JSON object.
 fn json_requested() -> bool {
     json_in(std::env::args_os())
 }
 
-/// `args` is argv, program name first. `args_os` rather than `args` so argv that is not
-/// UTF-8 stays a usage error instead of a panic in the entry point.
+/// `args_os` so argv that is not UTF-8 is a usage error, not a panic.
 fn json_in<I, T>(args: I) -> bool
 where
     I: IntoIterator<Item = T>,

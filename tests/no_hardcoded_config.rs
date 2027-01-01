@@ -1,59 +1,26 @@
-//! Requirement 19 gate (T502): each default configuration value is spelled once, in
-//! `src/config.rs`, so `edda.yaml` is the only place a project can disagree with it.
+//! Each default configuration value is spelled once, in `src/config.rs`, so `edda.yaml`
+//! is the only place a project can disagree with it. Only what the production
+//! build compiles is checked: comments and `#[cfg(test)]` items are exempt.
 //!
-//! Three clauses, walked over `src/**/*.rs` under `CARGO_MANIFEST_DIR`:
-//!
-//! 1. the default migrations table name `"edda_migrations"` appears only in
-//!    `src/config.rs` and in `src/db/ddl.rs`, the module that builds SQL around a
-//!    table name it is handed;
-//! 2. `"dev.db"`, `"transition_migrations"` and `"finalization_migrations"` appear
-//!    only in `src/config.rs`;
-//! 3. no default `.sql` *path* outside `src/config.rs` and `src/template.rs`.
-//!
-//! Clause 3 matches default-path shapes only — a literal ending in `.sql` that contains
-//! a separator, is bound to a `DEFAULT_*`/`*_PATH`/`*_DIR` item, or is handed to a
-//! path-building call (`.join`, `Path::new`, `PathBuf::from`, `with_extension`,
-//! `File::open`/`create`, `fs::read`/`write`). The `.sql` file-name grammar of Req 21
-//! and Req 24 (`format!("{index}_init_migrator.sql")`) is naming, not a configurable
-//! path, and prose that quotes those names is neither, so both stay out of the gate;
-//! matching every `.sql` substring would report ~40 lines of grammar and hide the
-//! defaults it exists to find.
-//!
-//! Literals inside a `#[cfg(test)]` item are exempt: a unit test that names the
-//! default is asserting on the default, not hardcoding a second one. Only what the
-//! production build compiles is checked.
-//!
-//! Negative control (criterion 4), run on the real tree before this gate was committed:
-//! three lines added to `src/commands/apply.rs` after its `use` block — outside any
-//! `#[cfg(test)]` item — the last of them `const CONTROL: &str = "edda_migrations";`:
-//!
-//! ```text
-//! $ cargo test --test no_hardcoded_config
-//! test no_default_configuration_value_lives_outside_src_config_rs ... FAILED
-//! 1 Req 19 violation(s):
-//! default migrations table name: src/commands/apply.rs:24: "edda_migrations"
-//! ```
-//!
-//! Removing the lines made it pass again (`git diff` for that file is empty). The same was
-//! done for clause 3, with `const PLANTED_DEFAULT_SEED: &str = "seed.sql";` added to
-//! `src/commands/list.rs`, which reported `default .sql path: src/commands/list.rs:12`.
-//! `gate_reports_every_planted_default` keeps that proof runnable in CI: it points the
-//! same scanner at a synthetic tree and asserts that exactly the planted lines, and no
-//! exempted line, come back.
+//! For `.sql` literals only default-path shapes count (a separator, a `DEFAULT_*`/`*_PATH`/
+//! `*_DIR` item, or an argument to a path-building call): the file-name grammar is naming,
+//! not a configurable path, and matching every `.sql` would bury the defaults in noise.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The default migrations table name, and the only spelling Req 19 allows outside it
-/// in the two files named in the module docs.
+/// Also allowed in `db/ddl.rs`, which builds SQL around a table name it is handed.
 const TABLE_NAME: &str = "edda_migrations";
-/// Paths relative to the scanned `src/` directory.
 const TABLE_ALLOWED: [&str; 2] = ["config.rs", "db/ddl.rs"];
-/// Defaults of Req 19/Req 30 that belong to `src/config.rs` alone.
-const CONFIG_ONLY: [&str; 3] = ["dev.db", "transition_migrations", "finalization_migrations"];
-/// `.sql` defaults may also be spelled by the template writer (Req 21, Design 3.b).
+const CONFIG_ONLY: [&str; 6] = [
+    "dev.db",
+    "transition_migrations",
+    "finalization_migrations",
+    "CLOUDFLARE_API_TOKEN",
+    "api.cloudflare.com",
+    "d1_migrations",
+];
 const SQL_PATH_ALLOWED: [&str; 2] = ["config.rs", "template.rs"];
-/// Calls whose argument is a filesystem path, so a `.sql` literal in one is a path.
 const PATH_CALLS: [&str; 11] = [
     ".join",
     "Path::new",
@@ -67,10 +34,8 @@ const PATH_CALLS: [&str; 11] = [
     "fs::read_dir",
     ".canonicalize",
 ];
-/// Item names that hold a default value rather than a piece of grammar.
 const DEFAULT_ITEM_MARKERS: [&str; 3] = ["DEFAULT", "PATH", "DIR"];
 
-/// One offending literal, reported as `file:line` per the deliverable.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Violation {
     clause: &'static str,
@@ -97,7 +62,6 @@ fn report(violations: &[Violation]) -> String {
         .join("\n")
 }
 
-/// Every `.rs` file under `root`, relative to it, in a stable order.
 fn source_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -117,7 +81,6 @@ fn source_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Checks one tree and returns every Req 19 violation in it.
 fn check_tree(root: &Path) -> Vec<Violation> {
     let mut violations = Vec::new();
     for path in source_files(root) {
@@ -157,10 +120,6 @@ fn check_tree(root: &Path) -> Vec<Violation> {
     violations
 }
 
-/// The path-shape rule of clause 3; see the module docs for why grammar is exempt.
-///
-/// A candidate ends with `.sql`, the way every path and file name does, so prose that
-/// merely quotes migration file names (an error message, a hint) is not one.
 fn is_default_sql_path(found: &Found) -> bool {
     if !found.literal.ends_with(".sql") {
         return false;
@@ -176,8 +135,6 @@ fn is_default_sql_path(found: &Found) -> bool {
             .is_some_and(|call| PATH_CALLS.iter().any(|p| call.ends_with(p)))
 }
 
-/// A string literal in production code, with the item it is bound to and the call it is
-/// an argument of, when either is the case.
 struct Found {
     line: usize,
     literal: String,
@@ -185,12 +142,6 @@ struct Found {
     call: Option<String>,
 }
 
-/// Collects every string literal that the production build compiles.
-///
-/// Comments and the body of each `#[cfg(... test ...)]` item are skipped, so the gate
-/// reads the code that ships. A `const`/`static` name and the dotted call expression
-/// immediately before a literal are carried along for the path-shape rule; the rule
-/// needs no line-based heuristics, so a call split over lines is still recognised.
 fn production_literals(src: &str) -> Vec<Found> {
     let chars: Vec<char> = src.chars().collect();
     let mut found = Vec::new();
@@ -345,8 +296,6 @@ fn production_literals(src: &str) -> Vec<Found> {
     found
 }
 
-/// The end of an attribute that opened at `from` (index just past `#[`), and the line
-/// number there. `from` is consumed up to and including the matching `]`.
 fn read_brackets(chars: &[char], from: usize, line: usize) -> (usize, usize) {
     let (mut i, mut nesting, mut line) = (from, 1usize, line);
     while i < chars.len() && nesting > 0 {
@@ -370,8 +319,6 @@ fn read_brackets(chars: &[char], from: usize, line: usize) -> (usize, usize) {
     (i, line)
 }
 
-/// The body of the string literal starting at `from`, its end line and the index just
-/// past it. Handles `"…"`, `r"…"`, `r#"…"#`.
 fn read_string(chars: &[char], from: usize, line: usize) -> (String, usize, usize) {
     let mut hashes = 0usize;
     let mut open = from;
@@ -410,8 +357,7 @@ fn read_string(chars: &[char], from: usize, line: usize) -> (String, usize, usiz
     )
 }
 
-/// True for `#[cfg(test)]` and `#[cfg(all(test, …))]`, false for `#[cfg(not(test))]`,
-/// whose item ships, and for `#[cfg_attr(test, …)]`, which decorates shipped code.
+/// `#[cfg(not(test))]` items ship, and `#[cfg_attr(test, …)]` decorates shipped code.
 fn names_test_cfg(attr: &[char]) -> bool {
     let text: String = attr.iter().filter(|c| !c.is_whitespace()).collect();
     text.starts_with("cfg(")
@@ -420,7 +366,6 @@ fn names_test_cfg(attr: &[char]) -> bool {
         && text.contains("test")
 }
 
-/// Requirement 19 over the real tree.
 #[test]
 fn no_default_configuration_value_lives_outside_src_config_rs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -433,9 +378,8 @@ fn no_default_configuration_value_lives_outside_src_config_rs() {
     );
 }
 
-/// The negative control, kept runnable: planted defaults in a synthetic tree are
-/// reported by `file:line`, and every exemption (allowed file, `#[cfg(test)]` item,
-/// comment, `.sql` naming grammar) is not.
+/// The negative control: planted defaults are reported by `file:line`, and no exempt
+/// line is.
 #[test]
 fn gate_reports_every_planted_default() {
     let tree = tempfile::tempdir().expect("temp tree");
@@ -459,8 +403,6 @@ mod tests {
     }
 }
 "#;
-    // Exempt code only — grammar, comments and a `#[cfg(test)]` item — until the three
-    // planted defaults at the end.
     let planted = r#"
 use std::path::Path;
 /// A doc comment that says `edda_migrations` and `dev.db` and `seed.sql` is exempt.
@@ -487,7 +429,6 @@ fn planted_join(root: &Path) -> std::path::PathBuf { root.join("planted.sql") }
         "pub fn sql_name() -> String { \"body.sql\".to_string() }\n",
     );
 
-    // The reported line is the line the planted literal sits on, counted in the sample.
     let line_of = |needle: &str| {
         planted
             .lines()
@@ -532,8 +473,7 @@ fn planted_join(root: &Path) -> std::path::PathBuf { root.join("planted.sql") }
     );
 }
 
-/// The gate reads `src/**/*.rs` of this checkout, so it cannot pass vacuously: a real
-/// file with no violations is found, and its production literals are the ones checked.
+/// Guards against passing vacuously: real files are found and their literals checked.
 #[test]
 fn gate_reads_the_production_source_of_this_checkout() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

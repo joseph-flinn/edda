@@ -1,11 +1,5 @@
-//! SQLite backend: connecting (T201), applied-row CRUD (T203), atomic runs (T205).
-//!
-//! Every connection failure is an `E_BACKEND` naming the resolved path (Req 39,
-//! Design 2.a, Design 6.e), so `apply`/`status` exit 9 with a message the user can act
-//! on. Opening never creates a file: [`SqliteBackend::open`] drops `SQLITE_OPEN_CREATE`
-//! so a typo in `database.sqlite.path` cannot fabricate an empty database in a bogus
-//! location. Creating is an explicit [`SqliteBackend::create`], used by `edda init`, and
-//! [`SqliteBackend::open_read_only`] is the one connect that does not need write access.
+//! Opening never creates a file, so a typo in `database.sqlite.path` cannot fabricate an
+//! empty database; creating is the explicit [`SqliteBackend::create`].
 
 use super::split::{Statement, split_statements_in_file};
 use super::{Backend, MigrationRow, MigrationToRun, RunOpts, RunOutcome, ddl};
@@ -18,7 +12,6 @@ use rusqlite::{
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-/// A SQLite database reached over one read/write connection.
 #[derive(Debug)]
 pub struct SqliteBackend {
     connection: Connection,
@@ -26,15 +19,10 @@ pub struct SqliteBackend {
     table: String,
 }
 
-/// What a connection is opened for, which decides how much access the file must grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
-    /// Read and write an existing database.
     ReadWrite,
-    /// Create the database when it is absent, then read and write it.
     Create,
-    /// Read an existing database and change nothing: `--dry-run` computes its plan from a
-    /// file the user has no write access to (Req 16, 35).
     ReadOnly,
 }
 
@@ -51,42 +39,34 @@ impl Access {
         self == Self::Create
     }
 
-    /// SQLite reports a file it cannot read, but never one it cannot write, so that is the
-    /// one check a read-only connect has nothing to gain from making.
+    /// SQLite reports a file it cannot read, but never one it cannot write.
     fn requires_write_access(self) -> bool {
         self != Self::ReadOnly
     }
 }
 
 impl SqliteBackend {
-    /// Connect to an existing database file read/write, creating nothing.
     pub fn open(path: &Path) -> Result<Self> {
         Self::connect(path, Access::ReadWrite)
     }
 
-    /// Connect, creating the database file when it is absent (`edda init`, tests).
     pub fn create(path: &Path) -> Result<Self> {
         Self::connect(path, Access::Create)
     }
 
-    /// Connect to an existing database file read-only, creating nothing. `edda apply
-    /// --dry-run` reads its plan through this, so a queue is listable wherever it is
-    /// readable (Req 16, 35) and no write can happen even by accident.
+    /// Lets `--dry-run` plan a database the user cannot write, with no write possible.
     pub fn open_read_only(path: &Path) -> Result<Self> {
         Self::connect(path, Access::ReadOnly)
     }
 
-    /// The resolved path this backend is connected to.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// The live connection, for the SQL the [`Backend`] trait does not cover.
     pub fn connection(&self) -> &Connection {
         &self.connection
     }
 
-    /// Use `name` as the migrations table instead of [`DEFAULT_MIGRATION_TABLE`].
     pub fn with_migrations_table(mut self, name: impl Into<String>) -> Self {
         self.table = name.into();
         self
@@ -113,8 +93,6 @@ impl SqliteBackend {
         backend_error(&self.path, what)
     }
 
-    /// One SQL statement failure is an `E_BACKEND` naming both the SQL and SQLite's
-    /// own message, so a schema problem is diagnosable from the exit-9 output.
     fn sql_error(&self, sql: &str, source: rusqlite::Error) -> Error {
         self.backend_error(format!("rejected `{sql}`: {source}"))
             .with_source(source)
@@ -150,8 +128,6 @@ impl SqliteBackend {
         }
     }
 
-    /// `BEGIN IMMEDIATE` ... `COMMIT` with the row insert inside, so the body and
-    /// its `edda_migrations` row land together or not at all (Req 43).
     fn run_transactional(
         &self,
         m: &MigrationToRun,
@@ -171,9 +147,6 @@ impl SqliteBackend {
         }
     }
 
-    /// Autocommit: statements land one by one, so a failure leaves the earlier
-    /// ones applied (Req 43). The error names how many ran so the caller can warn
-    /// that the migration must be made idempotent before the next `edda apply`.
     fn run_autocommit(
         &self,
         m: &MigrationToRun,
@@ -203,7 +176,7 @@ impl SqliteBackend {
         })
     }
 
-    /// Every statement, then the row, on the open transaction. No COMMIT here.
+    /// No COMMIT here: the caller owns the transaction.
     fn run_body(
         &self,
         m: &MigrationToRun,
@@ -230,8 +203,8 @@ impl SqliteBackend {
             .map(drop)
     }
 
-    /// BEGIN/COMMIT are not statements a migration may write (T204 rejects
-    /// them), so these only fail on locked or broken databases.
+    /// The splitter rejects BEGIN/COMMIT in migrations, so these only fail on locked or
+    /// broken databases.
     fn transaction_control(&self, verb: &str) -> Result<()> {
         self.connection.execute_batch(verb).map_err(|source| {
             self.backend_error(format!("`{verb}` failed: {source}"))
@@ -239,9 +212,7 @@ impl SqliteBackend {
         })
     }
 
-    /// The discarded changes of a failed transactional run are a real ROLLBACK;
-    /// rusqlite has no explicit discard, so an open transaction is the pending
-    /// change. A rollback failure is a second diagnostic naming the database.
+    /// rusqlite has no explicit discard, so an open transaction is the pending change.
     fn discard(&self, failure: Error) -> Error {
         if self.connection.is_autocommit() {
             return failure;
@@ -259,8 +230,6 @@ impl SqliteBackend {
         }
     }
 
-    /// Which statement failed and where, on stderr (stdout is reserved for the
-    /// command result, Req 41).
     fn report(
         &self,
         m: &MigrationToRun,
@@ -275,8 +244,6 @@ impl SqliteBackend {
         );
     }
 
-    /// Autocommit keeps what ran, so the `E_BACKEND` message and the stderr
-    /// diagnostic both carry the run count (Req 43).
     fn partial_failure(&self, m: &MigrationToRun, failure: Error, run: u32, total: u32) -> Error {
         let outcome = format!("after {run} of {total} statements");
         eprintln!("edda: {} stopped {outcome}: {}", m.name, failure.message);
@@ -293,6 +260,15 @@ impl SqliteBackend {
 }
 
 impl Backend for SqliteBackend {
+    fn location(&self) -> String {
+        self.path.display().to_string()
+    }
+
+    fn remove_applied(&self, name: &str) -> Result<()> {
+        let sql = format!("DELETE FROM {} WHERE name = ?1", self.table);
+        self.write(&sql, params![name]).map(drop)
+    }
+
     fn migrations_table_exists(&self) -> Result<bool> {
         self.connection
             .query_row(
@@ -337,8 +313,7 @@ impl Backend for SqliteBackend {
         is_transition: bool,
         in_transition_state: bool,
     ) -> Result<()> {
-        // `INSERT OR IGNORE`: re-logging a name is a no-op even when the flags differ,
-        // because the row is the record of what ran, not of how it was flagged here.
+        // Re-logging a name is a no-op even when the flags differ: the row records what ran.
         let sql = ddl::insert_applied_sql(&self.table);
         self.write(&sql, params![name, is_transition, in_transition_state])
             .map(drop)
@@ -358,10 +333,12 @@ impl Backend for SqliteBackend {
         Ok(())
     }
 
-    /// Kept for the statement-level tests that predate it, still a stub: every
-    /// real run goes through [`Backend::run_migration`].
     fn run_sql(&self, _sql: &str, _opts: &RunOpts) -> Result<()> {
-        Err(todo_error("run_sql", "T205"))
+        Err(Error::with_hint(
+            ErrorCode::E_BACKEND,
+            "SQLite backend method `run_sql` is not implemented yet",
+            "use `run_migration`",
+        ))
     }
 
     fn run_migration(&self, m: &MigrationToRun, interrupt: &Interrupt) -> Result<RunOutcome> {
@@ -369,9 +346,7 @@ impl Backend for SqliteBackend {
     }
 }
 
-/// SQLite stores the schema's `BOOLEAN` columns as integers, so a flag column holds 0 or
-/// 1 and anything else means the table was written by something other than edda
-/// (Tech Note 1).
+/// Anything but 0 or 1 means the table was written by something other than edda.
 fn flag(value: Value, column: &str, row: &str) -> Result<bool> {
     match value {
         Value::Integer(0) => Ok(false),
@@ -384,14 +359,13 @@ fn flag(value: Value, column: &str, row: &str) -> Result<bool> {
     }
 }
 
-/// The path as it will appear in every message: absolute, so a relative
-/// `database.sqlite.path` is unambiguous wherever the command was run from (A5).
+/// Absolute, so a relative path in messages is unambiguous wherever edda ran (A5).
 fn resolve(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// Checks SQLite cannot report itself: it answers every failure below with the same
-/// opaque `unable to open database file`, which tells the user nothing.
+/// SQLite answers every failure below with the same opaque `unable to open database
+/// file`, which tells the user nothing.
 fn preflight(path: &Path, access: Access) -> Result<()> {
     match path.metadata() {
         Ok(metadata) if metadata.is_dir() => Err(backend_error(
@@ -403,7 +377,6 @@ fn preflight(path: &Path, access: Access) -> Result<()> {
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
             let parent = path.parent().unwrap_or_else(|| Path::new(""));
             if parent.is_dir() {
-                // `open` reports this through SQLite; `create` needs a real parent.
                 if access.creates() {
                     Ok(())
                 } else {
@@ -419,9 +392,8 @@ fn preflight(path: &Path, access: Access) -> Result<()> {
     }
 }
 
-/// SQLite checks the `SQLite format 3` header lazily, so `open_with_flags` returns `Ok`
-/// even for a text file. Reading the schema moves the `NotADatabase` failure into the
-/// connect, where it is an `E_BACKEND`, instead of into a later migration (Req 39).
+/// SQLite checks the header lazily, so `open_with_flags` succeeds even for a text file.
+/// Reading the schema moves that failure into the connect.
 fn validate_database(connection: &Connection, path: &Path) -> Result<()> {
     connection
         .query_row("PRAGMA schema_version", [], |row| row.get::<_, i32>(0))
@@ -429,9 +401,8 @@ fn validate_database(connection: &Connection, path: &Path) -> Result<()> {
         .map_err(|source| open_error(path, source))
 }
 
-/// SQLite grows the file on first use, so a freshly created database is 0 bytes on disk
-/// and indistinguishable from a truncated one. Writing `user_version` back to its own
-/// value flushes the header without changing anything stored.
+/// A freshly created database is 0 bytes, indistinguishable from a truncated one.
+/// Writing `user_version` back to itself flushes the header without changing anything.
 fn write_header(connection: &Connection, path: &Path) -> Result<()> {
     let empty = path.metadata().map(|meta| meta.len() == 0).unwrap_or(false);
     if !empty {
@@ -446,8 +417,6 @@ fn write_header(connection: &Connection, path: &Path) -> Result<()> {
         .map_err(|source| open_error(path, source))
 }
 
-/// A database SQLite cannot open read/write is a backend failure, never an `E_IO` one:
-/// the file is the connection target, not a migrations folder (Req 39).
 fn check_writable(path: &Path) -> Result<()> {
     match OpenOptions::new().read(true).write(true).open(path) {
         Ok(_) => Ok(()),
@@ -481,7 +450,6 @@ fn open_error(path: &Path, source: rusqlite::Error) -> Error {
     backend_error(path, what).with_source(source)
 }
 
-/// The configured path cannot hold a database at all, so nothing was opened (Req 39).
 fn path_not_found(path: &Path) -> Error {
     Error::with_hint(
         ErrorCode::E_BACKEND,
@@ -506,16 +474,6 @@ fn backend_error_with_hint(path: &Path, what: impl Into<String>, hint: impl Into
     )
 }
 
-/// Placeholder for the backend methods the later SQLite tasks fill in (T205).
-/// An `E_BACKEND` rather than a panic: an unfinished path must still exit 9.
-fn todo_error(method: &str, task: &str) -> Error {
-    Error::with_hint(
-        ErrorCode::E_BACKEND,
-        format!("SQLite backend method `{method}` is not implemented yet"),
-        format!("implemented by {task}"),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::{SqliteBackend, ddl};
@@ -532,7 +490,6 @@ mod tests {
         tmp.path().join("dev.db")
     }
 
-    /// Every connect failure is `E_BACKEND`/9 naming the path it tried to reach.
     fn assert_backend_error(err: &Error, path: &Path) {
         assert_eq!(err.code, ErrorCode::E_BACKEND, "message: {}", err.message);
         assert_eq!(err.code.as_i32(), 9);
@@ -548,9 +505,8 @@ mod tests {
         SqliteBackend::create(&db_path(tmp)).expect("create succeeds in an existing directory")
     }
 
-    /// A connected database whose migrations table exists, built straight from
-    /// [`ddl::create_table_sql`] so the CRUD tests do not create the table through the
-    /// same trait they are exercising.
+    /// Built from [`ddl::create_table_sql`] so the CRUD tests do not create the table
+    /// through the trait they are exercising.
     fn ready(tmp: &TempDir) -> SqliteBackend {
         let db = created(tmp);
         db.connection()
@@ -655,8 +611,6 @@ mod tests {
         );
     }
 
-    /// Req 16/35: a read-only connect is what lets `--dry-run` plan a database the user
-    /// cannot write, and it keeps `open`'s write check untouched.
     #[test]
     fn open_read_only_reads_where_open_refuses() {
         let tmp = TempDir::new().unwrap();
@@ -768,7 +722,6 @@ mod tests {
 
         assert!(db.migrations_table_exists().unwrap());
 
-        // The name is a bind parameter, so another table name still reads false.
         let renamed = SqliteBackend::open(&db_path(&tmp))
             .unwrap()
             .with_migrations_table("other_migrations");
@@ -828,7 +781,6 @@ mod tests {
 
         assert_eq!(count(&db, "SELECT COUNT(*) FROM edda_migrations"), 1);
 
-        // A conflicting row with other flags is not this layer's error either.
         db.insert_applied("0001_add_users", true, true).unwrap();
         assert_eq!(count(&db, "SELECT COUNT(*) FROM edda_migrations"), 1);
         assert_eq!(
@@ -947,7 +899,6 @@ mod tests {
         );
     }
 
-    /// Names of the tables a migration could have created.
     fn owned_tables(db: &SqliteBackend) -> Vec<String> {
         table_names(db)
             .into_iter()

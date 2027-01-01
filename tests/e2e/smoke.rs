@@ -1,6 +1,3 @@
-//! The `e2e_sqlite` target's own scenario (T600): `init` -> `create` -> `apply` ->
-//! `status`, driven through the real binary and asserted against the real database file.
-
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,9 +8,8 @@ use crate::common::{assert_code, stdout_json};
 
 const MIGRATION_NAME: &str = "smoke_change";
 
-/// The shortest lifecycle that touches every part of the seam, run once end to end.
 fn lifecycle() -> Greenfield {
-    step(1, "`edda init` and the Design 1.f deploy step");
+    step(1, "`edda init` and the deploy step");
     let project = Greenfield::new();
     assert!(
         project.project().sqlite_path().is_file(),
@@ -43,9 +39,9 @@ fn init_create_apply_status_round_trip() {
     assert_rows(
         project.project(),
         &[
-            ("0000_init_migrator", false, false),
-            ("0001_smoke_change", false, false),
-            ("0002_transition_0001_smoke_change", true, false),
+            ("0000_init_migrator.sql", false, false),
+            ("0001_smoke_change.sql", false, false),
+            ("0002_transition_0001_smoke_change.sql", true, false),
         ],
     );
 
@@ -68,7 +64,7 @@ fn lifecycle_completes_in_under_two_seconds() {
     let timer = Timer::start("lifecycle_completes_in_under_two_seconds");
     lifecycle();
 
-    // The budget covers the scenario itself, not cargo: every step runs the real binary.
+    // The budget covers the scenario itself, not cargo.
     let elapsed = timer.elapsed();
     assert!(
         elapsed < Duration::from_secs(2),
@@ -98,8 +94,8 @@ fn drives_the_binary_built_from_this_workspace() {
         "the driven binary is not the crate this suite was compiled from"
     );
 
-    // A stale `edda` on `PATH` must stay unreachable: the harness only ever runs the
-    // absolute artifact path cargo exported.
+    // A stale `edda` on `PATH` must stay unreachable: the harness runs only the absolute
+    // artifact path cargo exported.
     let decoy = tempfile::tempdir().expect("decoy dir");
     let stale = decoy.path().join("edda");
     std::fs::write(&stale, "#!/bin/sh\necho stale decoy\nexit 99\n").expect("write decoy");
@@ -132,7 +128,6 @@ fn drives_the_binary_built_from_this_workspace() {
     );
 }
 
-/// Newest modification time under `dir`, with the file it belongs to.
 fn newest_mtime(dir: &Path) -> (SystemTime, PathBuf) {
     let mut newest: Option<(SystemTime, PathBuf)> = None;
     let mut dirs = vec![dir.to_path_buf()];
