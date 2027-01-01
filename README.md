@@ -3,6 +3,16 @@
 This is a CLI tool that support the automation of [evoluationary database
 design](https://martinfowler.com/articles/evodb.html).
 
+## Install
+
+```
+cargo install --git https://github.com/joseph-flinn/edda   # from GitHub
+cargo install --path .                                     # from a local clone
+```
+
+**Supported databases:** SQLite and Cloudflare D1. PostgreSQL is planned.
+
+
 ## Evolutionary Database Design (EDD)
 
 EDD describes a process where the database schema is continuously updated while
