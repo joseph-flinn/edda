@@ -7,6 +7,8 @@
 //! migration and its row commit together inside the backend, never from the caller
 //! (Req 43).
 
+pub mod connect;
+pub mod d1;
 pub mod ddl;
 pub mod fake;
 pub mod split;
@@ -112,6 +114,10 @@ pub struct RunOutcome {
 /// Transaction control is not exposed: a migration and its row are one atomic unit
 /// owned by the implementation (Req 43).
 pub trait Backend {
+    /// Where this backend points, for messages: a file path, or `d1://<name>`. Never
+    /// carries a credential.
+    fn location(&self) -> String;
+
     /// Whether the migrations table exists; `false` means `edda init` has not run.
     fn migrations_table_exists(&self) -> Result<bool>;
 
@@ -128,6 +134,10 @@ pub trait Backend {
         is_transition: bool,
         in_transition_state: bool,
     ) -> Result<()>;
+
+    /// Delete the row named `name`; no such row is not an error. Only `apply` undoing
+    /// a registration of its own uses this (Design 2.f).
+    fn remove_applied(&self, name: &str) -> Result<()>;
 
     /// Set `in_transition_state` on the row named `name`; no such row is `E_BACKEND`.
     fn set_in_transition_state(&self, name: &str, value: bool) -> Result<()>;

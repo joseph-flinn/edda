@@ -438,15 +438,14 @@ mod tests {
         let config = Config::default_for_dir(Path::new("."));
         assert_eq!(config.backend(), Backend::Sqlite);
 
-        for flag in [BackendFlag::Postgres, BackendFlag::D1] {
-            let overridden = config.with_backend_override(Some(Backend::from(flag)));
+        let flag = BackendFlag::Postgres;
+        let overridden = config.with_backend_override(Some(Backend::from(flag)));
 
-            assert_eq!(overridden.backend(), Backend::from(flag));
-            let err = template::migration_sql(template_kind(overridden.backend()), "add_users")
-                .expect_err("only sqlite has a template (A18)");
-            assert_eq!(err.code, ErrorCode::E_BACKEND);
-            assert!(err.message.contains("is not supported yet"), "{err}");
-        }
+        assert_eq!(overridden.backend(), Backend::from(flag));
+        let err = template::migration_sql(template_kind(overridden.backend()), "add_users")
+            .expect_err("postgres has no template (A18)");
+        assert_eq!(err.code, ErrorCode::E_BACKEND);
+        assert!(err.message.contains("is not supported yet"), "{err}");
 
         assert!(
             template::migration_sql(

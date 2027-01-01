@@ -70,14 +70,10 @@ mod dry_run {
     #[test]
     fn marks_no_transaction_migrations() {
         let project = seeded();
+        project.write_migration(Folder::Migrations, BASE, &table_sql("users"));
         project.write_migration(
             Folder::Migrations,
-            &BASE.to_string(),
-            &table_sql("users"),
-        );
-        project.write_migration(
-            Folder::Migrations,
-            &BACKFILL.to_string(),
+            BACKFILL,
             &no_transaction_sql("backfill"),
         );
 
@@ -112,21 +108,9 @@ mod dry_run {
     #[test]
     fn lists_transitions() {
         let project = seeded();
-        project.write_migration(
-            Folder::Migrations,
-            &BASE.to_string(),
-            &table_sql("users"),
-        );
-        project.write_migration(
-            Folder::Migrations,
-            &BACKFILL.to_string(),
-            &table_sql("b"),
-        );
-        project.write_migration(
-            Folder::TransitionMigrations,
-            &TRANSITION.to_string(),
-            &sync_sql(),
-        );
+        project.write_migration(Folder::Migrations, BASE, &table_sql("users"));
+        project.write_migration(Folder::Migrations, BACKFILL, &table_sql("b"));
+        project.write_migration(Folder::TransitionMigrations, TRANSITION, &sync_sql());
 
         let output = edda(project.path(), &["apply", "--dry-run"]);
         assert_code(&output, 0);
@@ -192,11 +176,7 @@ mod dry_run {
         let project = Project::new();
         assert_code(&edda(project.path(), &["init"]), 0);
         Connection::open(project.sqlite_path()).expect("create an empty dev.db");
-        project.write_migration(
-            Folder::Migrations,
-            &BASE.to_string(),
-            &table_sql("users"),
-        );
+        project.write_migration(Folder::Migrations, BASE, &table_sql("users"));
 
         let output = edda(project.path(), &["apply", "--dry-run"]);
         assert_code(&output, 4);
@@ -282,21 +262,13 @@ mod dry_run {
 /// The queue a dry run is judged on: two plain migrations, the second marked
 /// `-- edda: no-transaction`, and the transition that follows `0001_add_users`.
 fn write_queue(project: &Project) {
+    project.write_migration(Folder::Migrations, BASE, &table_sql("users"));
     project.write_migration(
         Folder::Migrations,
-        &BASE.to_string(),
-        &table_sql("users"),
-    );
-    project.write_migration(
-        Folder::Migrations,
-        &BACKFILL.to_string(),
+        BACKFILL,
         &no_transaction_sql("backfill"),
     );
-    project.write_migration(
-        Folder::TransitionMigrations,
-        &TRANSITION.to_string(),
-        &sync_sql(),
-    );
+    project.write_migration(Folder::TransitionMigrations, TRANSITION, &sync_sql());
 }
 
 /// An initialized project whose database holds the migrations table and the migrator row.

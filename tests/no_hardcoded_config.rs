@@ -6,8 +6,9 @@
 //! 1. the default migrations table name `"edda_migrations"` appears only in
 //!    `src/config.rs` and in `src/db/ddl.rs`, the module that builds SQL around a
 //!    table name it is handed;
-//! 2. `"dev.db"`, `"transition_migrations"` and `"finalization_migrations"` appear
-//!    only in `src/config.rs`;
+//! 2. `"dev.db"`, `"transition_migrations"`, `"finalization_migrations"` and the D1
+//!    defaults (`"CLOUDFLARE_API_TOKEN"`, the API host, `"d1_migrations"`) appear only in
+//!    `src/config.rs`;
 //! 3. no default `.sql` *path* outside `src/config.rs` and `src/template.rs`.
 //!
 //! Clause 3 matches default-path shapes only — a literal ending in `.sql` that contains
@@ -50,7 +51,14 @@ const TABLE_NAME: &str = "edda_migrations";
 /// Paths relative to the scanned `src/` directory.
 const TABLE_ALLOWED: [&str; 2] = ["config.rs", "db/ddl.rs"];
 /// Defaults of Req 19/Req 30 that belong to `src/config.rs` alone.
-const CONFIG_ONLY: [&str; 3] = ["dev.db", "transition_migrations", "finalization_migrations"];
+const CONFIG_ONLY: [&str; 6] = [
+    "dev.db",
+    "transition_migrations",
+    "finalization_migrations",
+    "CLOUDFLARE_API_TOKEN",
+    "api.cloudflare.com",
+    "d1_migrations",
+];
 /// `.sql` defaults may also be spelled by the template writer (Req 21, Design 3.b).
 const SQL_PATH_ALLOWED: [&str; 2] = ["config.rs", "template.rs"];
 /// Calls whose argument is a filesystem path, so a `.sql` literal in one is a path.

@@ -151,15 +151,14 @@ fn init_is_not_blocked_by_the_missing_config() {
 fn create_backend_override_exits_backend_and_writes_nothing() {
     let project = Project::with_config(SQLITE_YAML);
 
-    for backend in ["postgres", "d1"] {
-        let output = edda(project.path(), &["create", "add_orders", "-d", backend]);
-        assert_code(&output, 9);
-        assert!(
-            stderr_str(&output).contains(backend),
-            "`edda create -d {backend}` must name the backend; stderr: {}",
-            stderr_str(&output)
-        );
-    }
+    let backend = "postgres";
+    let output = edda(project.path(), &["create", "add_orders", "-d", backend]);
+    assert_code(&output, 9);
+    assert!(
+        stderr_str(&output).contains(backend),
+        "`edda create -d {backend}` must name the backend; stderr: {}",
+        stderr_str(&output)
+    );
 
     // The file says `sqlite`, so only a flag that overrode it can produce 9.
     let sqlite_run = edda(project.path(), &["create", "add_orders", "-d", "sqlite"]);

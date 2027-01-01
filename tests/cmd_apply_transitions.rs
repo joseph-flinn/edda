@@ -165,11 +165,7 @@ mod apply_transitions {
     #[test]
     fn multiple_transitions_run_in_index_order() {
         let project = project();
-        project.write_migration(
-            Folder::TransitionMigrations,
-            &OTHER.to_string(),
-            &sync_sql("posts"),
-        );
+        project.write_migration(Folder::TransitionMigrations, OTHER, &sync_sql("posts"));
         project.write_migration(
             Folder::Migrations,
             "0003_add_posts.sql",
@@ -253,19 +249,11 @@ fn project() -> Project {
 /// The evolutionary design: the base migration and the transition that belongs to it.
 fn write_design(project: &Project) {
     write_base(project);
-    project.write_migration(
-        Folder::TransitionMigrations,
-        &TRANSITION.to_string(),
-        &sync_sql("users"),
-    );
+    project.write_migration(Folder::TransitionMigrations, TRANSITION, &sync_sql("users"));
 }
 
 fn write_base(project: &Project) {
-    project.write_migration(
-        Folder::Migrations,
-        &BASE.to_string(),
-        &create_table("users"),
-    );
+    project.write_migration(Folder::Migrations, BASE, &create_table("users"));
 }
 
 fn create_table(name: &str) -> String {

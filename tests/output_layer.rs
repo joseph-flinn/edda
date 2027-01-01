@@ -98,7 +98,11 @@ fn progress_lines_join_neither_a_json_document_nor_stderr() {
     assert_code(&text, 0);
     assert_eq!(
         stdout(&text).lines().collect::<Vec<_>>(),
-        ["applied 0001_a.sql", "applied 0002_b.sql", "applied 2 migration(s)"]
+        [
+            "applied 0001_a.sql",
+            "applied 0002_b.sql",
+            "applied 2 migration(s)"
+        ]
     );
     assert_eq!(stderr_str(&text), "");
 

@@ -317,7 +317,10 @@ mod tests {
 
     #[test]
     fn stored_name_keeps_a_lowercase_extension() {
-        assert_eq!(super::stored_name("0001_add_users.sql"), "0001_add_users.sql");
+        assert_eq!(
+            super::stored_name("0001_add_users.sql"),
+            "0001_add_users.sql"
+        );
         assert_eq!(
             super::stored_name("0002_transition_0001_add_users.SQL"),
             "0002_transition_0001_add_users.sql"

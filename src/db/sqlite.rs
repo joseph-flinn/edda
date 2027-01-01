@@ -293,6 +293,15 @@ impl SqliteBackend {
 }
 
 impl Backend for SqliteBackend {
+    fn location(&self) -> String {
+        self.path.display().to_string()
+    }
+
+    fn remove_applied(&self, name: &str) -> Result<()> {
+        let sql = format!("DELETE FROM {} WHERE name = ?1", self.table);
+        self.write(&sql, params![name]).map(drop)
+    }
+
     fn migrations_table_exists(&self) -> Result<bool> {
         self.connection
             .query_row(

@@ -212,7 +212,10 @@ mod tests {
         ]);
         let plan = build(&inv, &[]);
 
-        assert_eq!(names(&plan.migrations), ["0001_a.sql", "0002_b.sql", "0003_c.sql"]);
+        assert_eq!(
+            names(&plan.migrations),
+            ["0001_a.sql", "0002_b.sql", "0003_c.sql"]
+        );
         assert_eq!(
             plan.migrations[2].path.to_str().unwrap(),
             "migrations/0003_c.sql"
@@ -246,7 +249,10 @@ mod tests {
 
         let running = build(&inv, &[row("0002_transition_0001_a.sql", true, true)]);
         assert!(running.register_transitions.is_empty());
-        assert_eq!(names(&running.run_transitions), ["0002_transition_0001_a.sql"]);
+        assert_eq!(
+            names(&running.run_transitions),
+            ["0002_transition_0001_a.sql"]
+        );
         assert_eq!(names(&running.migrations), ["0001_a.sql"]);
 
         let finished = build(&inv, &[row("0002_transition_0001_a.sql", true, false)]);
@@ -285,7 +291,10 @@ mod tests {
         let applied = [row("0001_add_users.sql", false, false)];
         let plan = build(&inv, &applied);
 
-        assert_eq!(names(&plan.migrations), ["0003_finalize_0001_add_users.sql"]);
+        assert_eq!(
+            names(&plan.migrations),
+            ["0003_finalize_0001_add_users.sql"]
+        );
         assert!(!plan.migrations[0].is_transition);
         assert!(plan.run_transitions.is_empty());
         assert!(plan.drift.is_empty());

@@ -47,6 +47,19 @@ pub fn seed_rows_sql(table: &str, rows: &[SeedRow]) -> String {
         .collect()
 }
 
+/// Copies the migrations wrangler applied into the migrations table (A29). Wrangler
+/// stores the file name with `.sql` and its original case (T700 §7), so names are only
+/// lowercased (A6, A13). `applied_at` is not copied (A11).
+///
+/// Both tables carry the validated-name invariant of [`create_table_sql`].
+pub fn import_wrangler_sql(table: &str, wrangler_table: &str) -> String {
+    format!(
+        "INSERT OR IGNORE INTO {table} ({COLUMNS})\n\
+         SELECT lower(name), FALSE, FALSE\n\
+         FROM {wrangler_table} WHERE lower(name) LIKE '%.sql';\n"
+    )
+}
+
 /// `1` when the migrations table exists, `0` when it does not. Takes no bind
 /// parameters: the name is embedded under the invariant documented on
 /// [`create_table_sql`].
@@ -104,6 +117,31 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn import_wrangler_copies_lowercased_sql_names() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(&create_table_sql("edda_migrations"))
+            .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT UNIQUE);
+             INSERT INTO d1_migrations (name) VALUES ('0001_B.SQL'), ('0000_a.sql'), ('notes.txt');",
+        )
+        .unwrap();
+
+        conn.execute_batch(&import_wrangler_sql("edda_migrations", "d1_migrations"))
+            .unwrap();
+        conn.execute_batch(&import_wrangler_sql("edda_migrations", "d1_migrations"))
+            .unwrap();
+
+        assert_eq!(
+            applied(&conn),
+            vec![
+                ("0000_a.sql".to_string(), false, false),
+                ("0001_b.sql".to_string(), false, false)
+            ]
+        );
     }
 
     #[test]

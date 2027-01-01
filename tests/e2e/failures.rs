@@ -131,7 +131,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
     );
     project.write_migration(
         Folder::TransitionMigrations,
-        &transition.to_string(),
+        transition,
         "INSERT INTO users (email) VALUES ('synced@example.com');\n",
     );
 
@@ -186,7 +186,7 @@ fn drift_detected_and_reported() {
     step(1, "apply a migration, then lose its file locally");
     project.write_migration(
         Folder::Migrations,
-        &base.to_string(),
+        base,
         "CREATE TABLE users (id INTEGER);\n",
     );
     assert_code(&greenfield.apply(&[]), 0);
@@ -427,12 +427,15 @@ fn interrupt_mid_apply_exits_130() {
     assert_code(&greenfield.apply(&[]), 0);
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users.sql", false, false)],
+        &[
+            (MIGRATOR, false, false),
+            ("0001_add_users.sql", false, false),
+        ],
     );
     let interrupted = "0002_add_posts.sql";
     project.write_migration(
         Folder::Migrations,
-        &interrupted.to_string(),
+        interrupted,
         "CREATE TABLE posts (id INTEGER);\n",
     );
 
@@ -490,7 +493,10 @@ fn interrupt_mid_apply_exits_130() {
     );
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users.sql", false, false)],
+        &[
+            (MIGRATOR, false, false),
+            ("0001_add_users.sql", false, false),
+        ],
     );
     assert_eq!(tables(project), ["edda_migrations", "users"]);
 }

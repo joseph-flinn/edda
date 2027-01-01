@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::cli::InitArgs;
-use crate::config::{CommandId, Config, Context, config_file_name};
+use crate::config::{self, CommandId, Config, Context, config_file_name};
 use crate::db::MigrationRow;
 use crate::db::ddl::{self, SeedRow};
 use crate::error::{Error, ErrorCode, Result};
@@ -33,6 +33,10 @@ const MIGRATOR_SUFFIX: &str = "init_migrator.sql";
 const STANDALONE_WARNING: &str =
     "init_migrator must be applied by itself before any other migration";
 
+/// `--import-wrangler` hands the database over from wrangler to edda for good (A29).
+const WRANGLER_NOTE: &str = "init_migrator imports the migrations wrangler applied: apply it by itself, \
+    then stop using `wrangler d1 migrations apply` on this database";
+
 /// What one `init` invocation did.
 #[derive(Debug)]
 struct Outcome {
@@ -40,6 +44,8 @@ struct Outcome {
     created: Vec<PathBuf>,
     /// Rows seeded into the migrator file; empty when the project was greenfield (A16).
     seeds: Vec<SeedRow>,
+    /// The wrangler table imported from, with `--import-wrangler` (A29).
+    wrangler_table: Option<String>,
 }
 
 /// Test-only (A24): the write step after which `init` fails, so the rollback of Req 38 is
@@ -93,7 +99,9 @@ pub fn init(args: &InitArgs, env: Option<&str>, json: bool) -> Result<()> {
         json!({"ok": true, "created": created}),
     );
 
-    if !outcome.seeds.is_empty() {
+    if outcome.wrangler_table.is_some() {
+        printer.warn(WRANGLER_NOTE);
+    } else if !outcome.seeds.is_empty() {
         // Req 41: stdout holds the JSON object alone, so the warning is always stderr.
         printer.warn(STANDALONE_WARNING);
     }
@@ -119,6 +127,17 @@ fn initialize(args: &InitArgs, cwd: &Path, env: Option<&str>) -> Result<Outcome>
 /// them is what `init` is for, so a project that holds only `migrations/` is brownfield
 /// rather than broken.
 fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Result<Plan> {
+    if args.import_wrangler.is_some() && loaded.backend() != config::Backend::D1 {
+        return Err(Error::with_hint(
+            ErrorCode::E_CONFIG,
+            format!(
+                "`--import-wrangler` needs `database.backend` to be `d1`, not `{}`",
+                loaded.backend().name()
+            ),
+            "set `database.backend` to `d1` in the config file, then run `edda init` again",
+        ));
+    }
+
     if let Some(existing) = find_migrator(loaded, root) {
         return Err(Error::with_hint(
             ErrorCode::E_NOT_INITIALIZED,
@@ -144,7 +163,12 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Res
 
     let inventory = Inventory::scan_tolerant(root, &config)?;
     let index = id::allocate(&inventory)?;
-    let seeds = seed_rows(&inventory);
+    let wrangler_table = args.import_wrangler.clone();
+    let mut seeds = seed_rows(&inventory);
+    if wrangler_table.is_some() {
+        // Only what wrangler recorded as applied is imported, never every local file.
+        seeds.retain(|row| row.is_transition);
+    }
     let migrator = relative(
         root,
         &config.migrations_dir(root).join(migrator_file(index)),
@@ -160,8 +184,14 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Res
             config.finalization_dir(root),
         ],
         migrator,
-        sql: migrator_sql(index, config.table_name(), &seeds),
+        sql: migrator_sql(
+            index,
+            config.table_name(),
+            &seeds,
+            wrangler_table.as_deref(),
+        ),
         seeds,
+        wrangler_table,
     })
 }
 
@@ -181,6 +211,7 @@ struct Plan {
     /// The bytes of that file.
     sql: String,
     seeds: Vec<SeedRow>,
+    wrangler_table: Option<String>,
 }
 
 impl Plan {
@@ -195,6 +226,7 @@ impl Plan {
             Ok(()) => Ok(Outcome {
                 created,
                 seeds: self.seeds.clone(),
+                wrangler_table: self.wrangler_table.clone(),
             }),
             Err(err) => {
                 undo.rollback();
@@ -347,10 +379,19 @@ fn migrator_file(index: u16) -> String {
 
 /// The body of the generated migrator: the header line of the T300 grammar, a blank
 /// line, the one migrations-table schema of Tech Note 1 (Req 10, 11), then the seed rows
-/// of a brownfield import — none of which rewrite anything of the user's (A16).
-fn migrator_sql(index: u16, table: &str, seeds: &[SeedRow]) -> String {
+/// of a brownfield import — none of which rewrite anything of the user's (A16). With
+/// `wrangler_table`, the rows of `migrations/` come from wrangler's table instead (A29).
+fn migrator_sql(
+    index: u16,
+    table: &str,
+    seeds: &[SeedRow],
+    wrangler_table: Option<&str>,
+) -> String {
+    let import = wrangler_table
+        .map(|wrangler| ddl::import_wrangler_sql(table, wrangler))
+        .unwrap_or_default();
     format!(
-        "{}{}{}",
+        "{}{}{import}{}",
         template::header(index, false),
         ddl::create_table_sql(table),
         ddl::seed_rows_sql(table, seeds),
@@ -387,6 +428,7 @@ mod tests {
     fn init_in(dir: &Path, flag: Option<&str>) -> Vec<String> {
         let args = InitArgs {
             dir: flag.map(PathBuf::from),
+            import_wrangler: None,
         };
         initialize(&args, dir, None)
             .expect("init")
@@ -420,8 +462,15 @@ mod tests {
     #[test]
     fn env_writes_its_own_config_file() {
         let project = tempfile::tempdir().expect("temp project");
-        let outcome =
-            initialize(&InitArgs { dir: None }, project.path(), Some("prod")).expect("init");
+        let outcome = initialize(
+            &InitArgs {
+                dir: None,
+                import_wrangler: None,
+            },
+            project.path(),
+            Some("prod"),
+        )
+        .expect("init");
 
         assert_eq!(outcome.created[0], Path::new("prod.edda.yaml"));
         assert!(project.path().join("prod.edda.yaml").is_file());
@@ -489,8 +538,15 @@ mod tests {
         let project = tempfile::tempdir().expect("temp project");
         std::fs::write(project.path().join(CONFIG_FILE), "edda: 99\n").expect("write config");
 
-        let err = initialize(&InitArgs { dir: None }, project.path(), None)
-            .expect_err("an unsupported schema version is E_CONFIG");
+        let err = initialize(
+            &InitArgs {
+                dir: None,
+                import_wrangler: None,
+            },
+            project.path(),
+            None,
+        )
+        .expect_err("an unsupported schema version is E_CONFIG");
 
         assert_eq!(err.code, ErrorCode::E_CONFIG);
         assert!(!project.path().join(MIGRATIONS_FOLDER).exists());
@@ -504,8 +560,15 @@ mod tests {
         std::fs::create_dir_all(project.path().join(MIGRATIONS_FOLDER).join(GREENFIELD_FILE))
             .expect("occupy the migrator path");
 
-        let err = initialize(&InitArgs { dir: None }, project.path(), None)
-            .expect_err("the taken target of the migrator is E_IO");
+        let err = initialize(
+            &InitArgs {
+                dir: None,
+                import_wrangler: None,
+            },
+            project.path(),
+            None,
+        )
+        .expect_err("the taken target of the migrator is E_IO");
 
         assert_eq!(err.code, ErrorCode::E_IO);
         assert!(err.message.contains(GREENFIELD_FILE), "{err}");
@@ -576,8 +639,15 @@ mod tests {
             .join(format!("{MIGRATIONS_FOLDER}/0003_init_migrator.sql"));
         std::fs::write(&held, "SELECT 1;\n").expect("write migrator");
 
-        let err = initialize(&InitArgs { dir: None }, project.path(), None)
-            .expect_err("an existing migrator stops init");
+        let err = initialize(
+            &InitArgs {
+                dir: None,
+                import_wrangler: None,
+            },
+            project.path(),
+            None,
+        )
+        .expect_err("an existing migrator stops init");
 
         assert_eq!(err.code, ErrorCode::E_NOT_INITIALIZED);
         assert!(err.message.contains("0003_init_migrator.sql"), "{err}");
@@ -673,6 +743,7 @@ mod tests {
                 id::next_id(&inventory),
                 "edda_migrations",
                 &seed_rows(&inventory),
+                None,
             )
         };
 

@@ -9,6 +9,8 @@
 //! one, Req 43 — the shared assertion takes the expectation as a parameter
 //! ([`ExpectedPartialCommit`]) instead of going soft on both.
 
+use edda::db::d1::D1Backend;
+use edda::db::d1::fake::FakeTransport;
 use edda::db::fake::FakeBackend;
 use edda::db::sqlite::SqliteBackend;
 use edda::db::{Backend, MigrationRow, MigrationToRun};
@@ -420,6 +422,52 @@ impl BackendFactory for FakeFactory {
     }
 }
 
+/// D1 over the in-memory [`FakeTransport`], which keeps D1's one-request-one-transaction
+/// rule (T701). It runs real SQLite, so it fails the duplicate column unaided.
+#[derive(Default)]
+struct D1Factory;
+
+impl BackendFactory for D1Factory {
+    type Backend = D1Backend<FakeTransport>;
+
+    fn create(&self) -> Self::Backend {
+        D1Backend::new(FakeTransport::new(), "conformance")
+    }
+
+    fn effect_visible(backend: &Self::Backend, name: &str) -> bool {
+        backend.transport().with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [name],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or_default()
+                > 0
+        })
+    }
+
+    fn applied_at(backend: &Self::Backend, name: &str) -> Option<String> {
+        backend.transport().with_connection(|connection| {
+            let table: String = connection
+                .query_row(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND EXISTS \
+                     (SELECT 1 FROM pragma_table_info(sqlite_master.name) WHERE name = 'applied_at')",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok()?;
+            connection
+                .query_row(
+                    &format!("SELECT applied_at FROM {table} WHERE name = ?1"),
+                    [name],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+        })
+    }
+}
+
 /// Names each assertion once per backend: `sqlite::<assertion>` / `fake::<assertion>`.
 macro_rules! conformance_tests {
     ($factory:ty => $($assertion:ident),+ $(,)?) => {
@@ -454,6 +502,23 @@ mod fake {
 
     conformance_tests!(
         FakeFactory => migrations_table_lifecycle,
+        applied_rows_empty_on_fresh_table,
+        insert_applied_round_trip,
+        duplicate_insert_keeps_one_row,
+        set_in_transition_state_round_trip,
+        run_migration_transactional_success,
+        run_migration_transactional_failure,
+        run_migration_autocommit_success,
+        run_migration_autocommit_failure,
+        applied_at_is_recorded,
+    );
+}
+
+mod d1 {
+    use super::*;
+
+    conformance_tests!(
+        D1Factory => migrations_table_lifecycle,
         applied_rows_empty_on_fresh_table,
         insert_applied_round_trip,
         duplicate_insert_keeps_one_row,

@@ -94,6 +94,28 @@ pub struct InitArgs {
     /// Directory that holds the migrations; overrides `dir` in edda.yaml
     #[arg(long)]
     pub dir: Option<std::path::PathBuf>,
+
+    /// D1 only: import the migrations wrangler applied, from its migrations table
+    #[arg(
+        long,
+        value_name = "TABLE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = crate::config::DEFAULT_WRANGLER_TABLE,
+        value_parser = wrangler_table,
+    )]
+    pub import_wrangler: Option<String>,
+}
+
+/// `--import-wrangler=<table>` is embedded in SQL, so it must be a plain identifier.
+fn wrangler_table(value: &str) -> std::result::Result<String, String> {
+    if crate::config::is_table_name(value) {
+        Ok(value.to_string())
+    } else {
+        Err(format!(
+            "`{value}` is not a table name: expected `[A-Za-z_][A-Za-z0-9_]*`"
+        ))
+    }
 }
 
 #[derive(Args, Debug)]
@@ -241,18 +263,23 @@ fn check_argument_usage(command: &Command) -> Result<()> {
 /// SQLite is the only backend `edda` implements, so naming another one stops the
 /// command where it stands, with nothing written (A18, Req 5 and 6 are `[future]`).
 fn ensure_supported_backend(backend: Backend) -> Result<()> {
-    if backend == Backend::Sqlite {
+    if matches!(backend, Backend::Sqlite | Backend::D1) {
         return Ok(());
     }
 
     Err(Error::with_hint(
         ErrorCode::E_BACKEND,
         format!(
-            "backend `{}` is not supported yet: edda implements `{}` only",
+            "backend `{}` is not supported yet: edda implements `{}` and `{}` only",
             backend.name(),
             Backend::Sqlite.name(),
+            Backend::D1.name(),
         ),
-        format!("create with `-d {}`", Backend::Sqlite.name()),
+        format!(
+            "create with `-d {}` or `-d {}`",
+            Backend::Sqlite.name(),
+            Backend::D1.name()
+        ),
     ))
 }
 
@@ -282,7 +309,8 @@ mod tests {
         assert!(matches!(
             parsed(&["edda", "init", "--dir", "db/migrations"]).command,
             Command::Init(InitArgs {
-                dir: Some(dir)
+                dir: Some(dir),
+                import_wrangler: None,
             }) if dir == std::path::Path::new("db/migrations")
         ));
         assert!(matches!(parsed(&["edda", "list"]).command, Command::List));
@@ -454,18 +482,18 @@ mod tests {
     #[test]
     fn unsupported_backends_are_refused_by_name() {
         assert!(ensure_supported_backend(Backend::Sqlite).is_ok());
+        assert!(ensure_supported_backend(Backend::D1).is_ok());
 
-        for backend in [Backend::Postgres, Backend::D1] {
-            let err = ensure_supported_backend(backend).expect_err("only sqlite is implemented");
+        let backend = Backend::Postgres;
+        let err = ensure_supported_backend(backend).expect_err("postgres is not implemented");
 
-            assert_eq!(err.code, ErrorCode::E_BACKEND);
-            assert_eq!(err.code.as_i32(), 9);
-            assert!(
-                err.message.contains(backend.name()),
-                "message must name the backend, got: {}",
-                err.message
-            );
-        }
+        assert_eq!(err.code, ErrorCode::E_BACKEND);
+        assert_eq!(err.code.as_i32(), 9);
+        assert!(
+            err.message.contains(backend.name()),
+            "message must name the backend, got: {}",
+            err.message
+        );
     }
 
     #[test]

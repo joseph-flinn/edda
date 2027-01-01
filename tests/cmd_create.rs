@@ -131,20 +131,48 @@ fn is_backend_refusal(stderr: &str) -> bool {
     stderr.contains("not supported") || stderr.contains("unsupported")
 }
 
-/// Criterion 6.
+/// T705 criterion 1: D1 speaks SQLite, so `-d d1` writes a file like `-d sqlite` does.
 #[test]
-fn d_d1_refuses_and_writes_nothing() {
+fn create_d1_writes_file() {
     let project = initialized();
 
     let output = create(&project, &["add_users", "-d", "d1"]);
 
-    assert_code(&output, 9);
+    assert_code(&output, 0);
+    let text = read(&project, "migrations/0001_add_users.sql");
+    assert_header(&text, "0001");
     assert!(
-        stderr_str(&output).contains("d1"),
-        "{}",
-        stderr_str(&output)
+        text.lines()
+            .any(|line| line == "-- D1 migration: add_users"),
+        "{text}"
     );
-    assert_eq!(project.read_paths().migrations, ["0000_init_migrator.sql"]);
+}
+
+/// T705 criterion 2.
+#[test]
+fn create_d1_header_parses() {
+    let project = initialized();
+    assert_code(
+        &create(&project, &["add_users", "-d", "d1", "--no-transaction"]),
+        0,
+    );
+
+    let text = read(&project, "migrations/0001_add_users.sql");
+    let header = Header::parse(&text, "0001_add_users.sql").expect("header parses");
+    assert!(header.no_transaction());
+}
+
+/// T705 criterion 3.
+#[test]
+fn create_d1_companions() {
+    let project = initialized();
+
+    assert_code(&create(&project, &["add_users", "-d", "d1", "-f", "-t"]), 0);
+
+    let paths = project.read_paths();
+    assert_eq!(paths.migrations.len(), 2, "{paths:?}");
+    assert_eq!(paths.transition_migrations.len(), 1, "{paths:?}");
+    assert_eq!(paths.finalization_migrations.len(), 1, "{paths:?}");
 }
 
 /// Criterion 7 (Req 33, Design 3.i).

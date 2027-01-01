@@ -139,8 +139,9 @@ Verdict: yes
 The database this project will migrate, in a separate account from the sandbox.
 
 - Name lookup for `blog-drip` returns both `blog-drip` and `blog-drip-dev`, confirming
-  §4 on real data and the A26 naming (`database_name: blog-drip`, `--dev` →
-  `blog-drip-dev`).
+  §4 on real data. Under A26 the dev database is selected with `--env dev` and a
+  `dev.edda.yaml` holding `database_name: blog-drip-dev` (the `--dev` flag this spike
+  first assumed was removed).
 - `POST /query` with a `SELECT` succeeds with read access.
 - Tables: `drip` (66 rows), `d1_migrations` (**empty**), and an `edda_migrations`
   created by a 2023 edda prototype:

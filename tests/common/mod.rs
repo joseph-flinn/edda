@@ -147,6 +147,9 @@ pub fn edda(project_dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)
         .args(args)
+        // A developer's real D1 token must never reach a test run.
+        .env_remove(edda::config::DEFAULT_D1_TOKEN_ENV)
+        .env_remove(edda::config::D1_API_BASE_TEST_ENV)
         .output()
         .unwrap_or_else(|err| panic!("`edda {}` failed to start: {err}", args.join(" ")))
 }

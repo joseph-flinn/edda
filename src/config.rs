@@ -40,6 +40,15 @@ const DEFAULT_DIR: &str = ".";
 pub const DEFAULT_MIGRATION_TABLE: &str = "edda_migrations";
 const DEFAULT_SQLITE_PATH: &str = "./dev.db";
 const DEFAULT_POSTGRES_URL_ENV: &str = "EDDA_DATABASE_URL";
+/// The env var holding the D1 API token when `database.d1.api_token_env` is absent (A27).
+pub const DEFAULT_D1_TOKEN_ENV: &str = "CLOUDFLARE_API_TOKEN";
+/// The Cloudflare REST API that D1 requests go to.
+pub const DEFAULT_D1_API_BASE: &str = "https://api.cloudflare.com/client/v4";
+/// Wrangler's default `migrations_table`, which `init --import-wrangler` reads (A29).
+pub const DEFAULT_WRANGLER_TABLE: &str = "d1_migrations";
+/// Test-only (A24): replaces [`DEFAULT_D1_API_BASE`] so the E2E suite can serve a mocked
+/// D1 from localhost (Tech Note 5). Unset, D1 requests go to Cloudflare.
+pub const D1_API_BASE_TEST_ENV: &str = "EDDA_TEST_D1_API_BASE";
 
 /// Folders below `dir` that hold each migration type (Design 1.c, A2).
 pub const MIGRATIONS_FOLDER: &str = "migrations";
@@ -128,6 +137,18 @@ pub struct D1 {
     pub account_id: String,
     #[serde(default)]
     pub database_name: String,
+    /// Name of the env var holding the API token; empty means [`DEFAULT_D1_TOKEN_ENV`].
+    #[serde(default)]
+    pub api_token_env: String,
+}
+
+/// The D1 database a command talks to, and where its token is read from (A26, A27).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct D1Target {
+    pub account_id: String,
+    pub database_name: String,
+    pub token_env: String,
+    pub api_base: String,
 }
 
 fn default_dir() -> String {
@@ -181,6 +202,7 @@ impl Config {
                 d1: D1 {
                     account_id: String::new(),
                     database_name: String::new(),
+                    api_token_env: DEFAULT_D1_TOKEN_ENV.to_string(),
                 },
             },
         }
@@ -226,7 +248,7 @@ database:
   d1:
     account_id: {d1_account_id}
     database_name: {d1_database_name}
-"#,
+{d1_api_token_env}"#,
             edda = self.edda,
             dir = yaml_scalar(&self.dir),
             migration_table = yaml_scalar(&self.migration_table),
@@ -235,6 +257,11 @@ database:
             postgres_url_env = yaml_scalar(&db.postgres.url_env),
             d1_account_id = yaml_scalar(&db.d1.account_id),
             d1_database_name = yaml_scalar(&db.d1.database_name),
+            d1_api_token_env = if db.d1.api_token_env.is_empty() {
+                String::new()
+            } else {
+                format!("    api_token_env: {}\n", yaml_scalar(&db.d1.api_token_env))
+            },
         )
     }
 
@@ -266,6 +293,26 @@ database:
     /// place that turns `database.sqlite.path` into a path, so commands cannot drift.
     pub fn database_path(&self, root: &Path) -> std::path::PathBuf {
         root.join(&self.database.sqlite.path)
+    }
+
+    /// The configured D1 database (A26) and the env var its token comes from (A27).
+    pub fn d1_target(&self) -> D1Target {
+        let d1 = &self.database.d1;
+        let token_env = if d1.api_token_env.is_empty() {
+            DEFAULT_D1_TOKEN_ENV
+        } else {
+            &d1.api_token_env
+        };
+        let api_base = std::env::var(D1_API_BASE_TEST_ENV)
+            .ok()
+            .filter(|base| !base.is_empty())
+            .unwrap_or_else(|| DEFAULT_D1_API_BASE.to_string());
+        D1Target {
+            account_id: d1.account_id.clone(),
+            database_name: d1.database_name.clone(),
+            token_env: token_env.to_string(),
+            api_base,
+        }
     }
 
     /// This config as a command with `-d <backend>` sees it (Design 3.e).
@@ -346,6 +393,18 @@ database:
                 ("database.d1.database_name", db.d1.database_name.as_str()),
             ],
         };
+
+        if db.backend == Backend::D1
+            && !db.d1.api_token_env.is_empty()
+            && !is_table_name(&db.d1.api_token_env)
+        {
+            return Err(invalid_value(
+                "database.d1.api_token_env",
+                &db.d1.api_token_env,
+                "must be an environment variable name matching `[A-Za-z_][A-Za-z0-9_]*`",
+                "an environment variable name like `CLOUDFLARE_API_TOKEN`",
+            ));
+        }
 
         for (key, value) in required {
             if value.is_empty() {
@@ -546,7 +605,9 @@ fn reads_back_as_is(value: &str) -> bool {
             .is_ok_and(|read| read == serde_yaml_ng::Value::String(value.to_owned()))
 }
 
-fn is_table_name(name: &str) -> bool {
+/// Whether `name` matches the T101 identifier pattern `[A-Za-z_][A-Za-z0-9_]*`, which
+/// is what lets a table name be embedded in SQL unquoted.
+pub fn is_table_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
@@ -904,6 +965,7 @@ database:
   d1:
     account_id: \"\"
     database_name: \"\"
+    api_token_env: CLOUDFLARE_API_TOKEN
 ";
 
     #[test]
@@ -1152,5 +1214,73 @@ database:
         let loaded = Config::load(&write_config(dir.path(), &config.to_yaml_string())).unwrap();
 
         assert_eq!(loaded, config);
+    }
+
+    #[test]
+    fn d1_target_reads_the_selected_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for (env, name) in [("prod", "app"), ("dev", "app-dev")] {
+            std::fs::write(
+                dir.path().join(config_file_name(Some(env))),
+                format!("edda: 1\ndatabase: {{ backend: d1, d1: {{ account_id: acct, database_name: {name} }} }}\n"),
+            )
+            .unwrap();
+        }
+        for (env, name) in [("prod", "app"), ("dev", "app-dev")] {
+            let (config, _) =
+                Context::for_command(CommandId::Status, dir.path(), Some(env)).unwrap();
+            let target = config.d1_target();
+            assert_eq!(target.database_name, name);
+            assert_eq!(target.account_id, "acct");
+        }
+    }
+
+    #[test]
+    fn token_env_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = load_in(
+            dir.path(),
+            "edda: 1\ndatabase: { backend: d1, d1: { account_id: a, database_name: b } }\n",
+        );
+        assert_eq!(absent.d1_target().token_env, "CLOUDFLARE_API_TOKEN");
+        let set = load_in(
+            dir.path(),
+            "edda: 1\ndatabase: { backend: d1, d1: { account_id: a, database_name: b, api_token_env: MY_TOKEN } }\n",
+        );
+        assert_eq!(set.d1_target().token_env, "MY_TOKEN");
+    }
+
+    #[test]
+    fn existing_v1_file_still_loads() {
+        let loaded = load_ok(SPEC_YAML);
+        assert_eq!(loaded.database.d1.api_token_env, "");
+        assert_eq!(loaded.database.d1.database_name, "app");
+    }
+
+    #[test]
+    fn token_env_must_be_a_variable_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("edda.yaml"),
+            "edda: 1\ndatabase: { backend: d1, d1: { account_id: a, database_name: b, api_token_env: \"x y\" } }\n",
+        )
+        .unwrap();
+        let err = Config::load(&dir.path().join("edda.yaml")).unwrap_err();
+        assert_eq!(err.code, E_CONFIG);
+        assert!(err.message.contains("database.d1.api_token_env"), "{err}");
+    }
+
+    #[test]
+    fn a_custom_token_env_round_trips_through_yaml() {
+        let mut config = Config::default_for_dir(Path::new("."));
+        config.database.d1.api_token_env = "D1_TOKEN".into();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_in(dir.path(), &config.to_yaml_string()), config);
+    }
+
+    fn load_in(dir: &Path, yaml: &str) -> Config {
+        let path = dir.join("edda.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        Config::load(&path).unwrap()
     }
 }

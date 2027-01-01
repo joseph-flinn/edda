@@ -185,9 +185,7 @@ pub fn planned_json(items: &[Planned]) -> Vec<Value> {
 pub fn drift_json(rows: &[MigrationRow]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
-            let index = MigrationName::parse(&row.name)
-                .ok()
-                .map(|name| name.index);
+            let index = MigrationName::parse(&row.name).ok().map(|name| name.index);
             json!({
                 "index": index,
                 "name": row.name,

@@ -33,7 +33,11 @@ mod apply {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines,
-            ["applied 0001_a.sql", "applied 0002_b.sql", "applied 2 migration(s)"],
+            [
+                "applied 0001_a.sql",
+                "applied 0002_b.sql",
+                "applied 2 migration(s)"
+            ],
             "stdout: {}",
             stdout(&output)
         );
@@ -94,7 +98,10 @@ mod apply {
         project.write_migration(Folder::Migrations, "0003_c.sql", &table_sql("c"));
         let output = edda(project.path(), &["apply"]);
         assert_code(&output, 0);
-        assert_eq!(stdout(&output), "applied 0003_c.sql\napplied 1 migration(s)\n");
+        assert_eq!(
+            stdout(&output),
+            "applied 0003_c.sql\napplied 1 migration(s)\n"
+        );
         assert_eq!(
             project.table_rows(),
             vec![row(MIGRATOR_ROW), row("0001_a.sql"), row("0003_c.sql")]

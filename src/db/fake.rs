@@ -124,6 +124,18 @@ impl FakeBackend {
 }
 
 impl Backend for FakeBackend {
+    fn location(&self) -> String {
+        "fake".to_string()
+    }
+
+    fn remove_applied(&self, name: &str) -> Result<()> {
+        self.require_table()?;
+        let mut state = self.lock();
+        state.rows.retain(|row| row.name != name);
+        state.applied_at.retain(|(row, _)| row != name);
+        Ok(())
+    }
+
     fn migrations_table_exists(&self) -> Result<bool> {
         Ok(self.lock().table_exists)
     }

@@ -626,7 +626,10 @@ mod tests {
         let inv = scan_ok(root.path());
         assert_eq!(
             stored_names(&inv.migrations),
-            ["0000_init_migrator.sql", "0004_finalize_0000_init_migrator.sql"]
+            [
+                "0000_init_migrator.sql",
+                "0004_finalize_0000_init_migrator.sql"
+            ]
         );
         assert!(inv.finalizations.is_empty());
         assert_eq!(inv.max_index(), Some(4));
@@ -665,7 +668,10 @@ mod tests {
             (TRANSITION_FOLDER, "0002_transition_0001_a.sql"),
         ]);
         assert_eq!(stored_names(&inv.migrations), ["0001_a.sql", "0002_b.sql"]);
-        assert_eq!(stored_names(&inv.transitions), ["0002_transition_0001_a.sql"]);
+        assert_eq!(
+            stored_names(&inv.transitions),
+            ["0002_transition_0001_a.sql"]
+        );
         assert_eq!(inv.finalizations[0].folder, FINALIZATIONS);
         assert_eq!(
             inv.migrations[0].path,

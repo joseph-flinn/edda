@@ -344,11 +344,7 @@ fn json_drift_lists_the_missing_names_beside_the_error() {
 fn transition_in_transition_state_counts_as_pending() {
     const TRANSITION: &str = "0002_transition_0001_add_users.sql";
     let project = with_migrator(&[(TRANSITION, true, true)]);
-    project.write_migration(
-        Folder::TransitionMigrations,
-        &TRANSITION.to_string(),
-        SQL,
-    );
+    project.write_migration(Folder::TransitionMigrations, TRANSITION, SQL);
 
     let stdout = stdout_str(&edda(project.path(), &["status"]));
     assert_eq!(items(&stdout, PENDING_TRANSITIONS), [TRANSITION]);

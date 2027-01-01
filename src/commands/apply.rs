@@ -13,9 +13,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::cli::ApplyArgs;
-use crate::config::{self, Backend, CommandId, Config};
-use crate::db::sqlite::SqliteBackend;
-use crate::db::{Backend as _, MigrationRow, MigrationToRun};
+use crate::config::{self, CommandId, Config};
+use crate::db::connect::{self as db_connect, Access as DbAccess};
+use crate::db::{Backend, MigrationRow, MigrationToRun};
 use crate::error::{Error, ErrorCode, Result};
 use crate::migration::scan::Inventory;
 use crate::output::{self, Printer};
@@ -25,8 +25,8 @@ use crate::signal::Interrupt;
 /// Test-only (A24): the transition after whose registration `apply` stops.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
-/// What a command asked of the database. A plan is read with [`SqliteBackend::open_read_only`],
-/// so `--dry-run` cannot write even by accident.
+/// What a command asked of the database. A plan is read with [`DbAccess::ReadOnly`], so
+/// `--dry-run` on SQLite cannot write even by accident.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Access {
     /// Execute the plan.
@@ -39,7 +39,7 @@ enum Access {
 /// passed them, the rows it holds and the plan built from them.
 struct Prepared {
     config: Config,
-    backend: SqliteBackend,
+    backend: Box<dyn Backend>,
     plan: Plan,
     rows: Vec<MigrationRow>,
 }
@@ -51,8 +51,12 @@ struct Prepared {
 fn prepare(cwd: &Path, env: Option<&str>, access: Access) -> Result<Prepared> {
     let (config, root) = config::Context::for_command(CommandId::Apply, cwd, env)?;
     let backend = connect(&config, &root, access)?;
+    prepared_from(config, &root, backend)
+}
+
+fn prepared_from(config: Config, root: &Path, backend: Box<dyn Backend>) -> Result<Prepared> {
     let rows = backend.applied_rows()?;
-    let plan = Plan::build(&Inventory::scan(&root, &config)?, &rows)?;
+    let plan = Plan::build(&Inventory::scan(root, &config)?, &rows)?;
 
     Ok(Prepared {
         config,
@@ -92,7 +96,7 @@ fn apply_pending(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<Vec
     let mut run = Run::new(plan, config.table_name());
     for planned in &plan.migrations {
         interrupt.check()?;
-        run.migration(backend, planned, &interrupt)?;
+        run.migration(backend.as_ref(), planned, &interrupt)?;
         printer.human(format!("applied {}", planned.name));
     }
 
@@ -111,7 +115,7 @@ fn apply_pending(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<Vec
 
     for planned in &plan.run_transitions {
         interrupt.check()?;
-        run.transition(backend, planned, printer, &interrupt)?;
+        run.transition(backend.as_ref(), planned, printer, &interrupt)?;
         printer.human(format!("applied transition {}", planned.name));
     }
 
@@ -123,8 +127,11 @@ fn apply_pending(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<Vec
 /// `set_in_transition_state`. A plan that computed exits 0 however much it queues; the
 /// 4 and 9 of a database it could not read come from [`prepare`], unchanged.
 fn dry_run(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<()> {
-    let prepared = prepare(cwd, env, Access::Plan)?;
+    print_dry_run(&prepare(cwd, env, Access::Plan)?, printer);
+    Ok(())
+}
 
+fn print_dry_run(prepared: &Prepared, printer: &Printer) {
     for planned in &prepared.plan.migrations {
         printer.human(planned_line(planned));
     }
@@ -139,8 +146,6 @@ fn dry_run(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<()> {
 
     let (human, value) = dry_run_summary(&prepared.plan);
     printer.result(&human, value);
-
-    Ok(())
 }
 
 /// Plan names are one column: the longest label plus the two-space column gap.
@@ -237,7 +242,7 @@ impl<'a> Run<'a> {
 
     fn migration(
         &mut self,
-        backend: &SqliteBackend,
+        backend: &dyn Backend,
         planned: &'a Planned,
         interrupt: &Interrupt,
     ) -> Result<()> {
@@ -251,7 +256,7 @@ impl<'a> Run<'a> {
     /// makes the transition done (Req 11). A body that fails writes no row (Design 2.f).
     fn transition(
         &mut self,
-        backend: &SqliteBackend,
+        backend: &dyn Backend,
         planned: &'a Planned,
         printer: &Printer,
         interrupt: &Interrupt,
@@ -276,11 +281,10 @@ impl<'a> Run<'a> {
     /// Design 2.f: a transition whose body fails writes no row, so the registration this
     /// invocation logged for it goes with the body. An interrupt keeps its registration,
     /// and so does one from an interrupted run: that row is what Req 11 has the next run
-    /// resume. `Backend` exposes no delete, which makes this the one statement `apply`
-    /// issues itself.
+    /// resume.
     fn undo_registration(
         &self,
-        backend: &SqliteBackend,
+        backend: &dyn Backend,
         planned: &Planned,
         failure: &Error,
     ) -> Result<()> {
@@ -289,22 +293,13 @@ impl<'a> Run<'a> {
             return Ok(());
         }
 
-        let sql = format!("DELETE FROM {} WHERE name = ?1", self.table);
-        let cannot = |source: rusqlite::Error| {
-            Error::new(
-                ErrorCode::E_BACKEND,
-                format!(
-                    "cannot remove the `{}` row from `{}`: {source}",
-                    planned.name, self.table
-                ),
-            )
-            .with_source(source)
-        };
-
-        let mut statement = backend.connection().prepare_cached(&sql).map_err(cannot)?;
-        statement.execute([planned.name.as_str()]).map_err(cannot)?;
-
-        Ok(())
+        backend.remove_applied(&planned.name).map_err(|err| Error {
+            message: format!(
+                "cannot remove the `{}` row from `{}`: {}",
+                planned.name, self.table, err.message
+            ),
+            ..err
+        })
     }
 
     /// Every item the plan queued that this run did not apply: the failing one first,
@@ -414,24 +409,21 @@ fn summary(applied: &[String]) -> (String, Value) {
     (human, json!({"ok": true, "applied": applied}))
 }
 
-/// Connects to the configured SQLite file, never creating it, and requires the
-/// migrations table the project's `*_init_migrator.sql` builds (Req 31). `--dry-run`
-/// connects through the same checks with a read-only handle.
-fn connect(config: &Config, root: &Path, access: Access) -> Result<SqliteBackend> {
-    ensure_sqlite(config)?;
-
-    let path = config.database_path(root);
-    let backend = match access {
-        Access::Execute => SqliteBackend::open(&path)?,
-        Access::Plan => SqliteBackend::open_read_only(&path)?,
-    }
-    .with_migrations_table(config.table_name());
+/// Connects to the configured database, never creating it, and requires the migrations
+/// table the project's `*_init_migrator.sql` builds (Req 31). `--dry-run` connects
+/// through the same checks, read-only where the backend can enforce it.
+fn connect(config: &Config, root: &Path, access: Access) -> Result<Box<dyn Backend>> {
+    let access = match access {
+        Access::Execute => DbAccess::ReadWrite,
+        Access::Plan => DbAccess::ReadOnly,
+    };
+    let backend = db_connect::connect(config, root, access)?;
     if !backend.migrations_table_exists()? {
         return Err(Error::with_hint(
             ErrorCode::E_NOT_INITIALIZED,
             format!(
                 "`{}` has no `{}` table",
-                path.display(),
+                backend.location(),
                 config.table_name()
             ),
             "run `edda init`, then `edda apply` the `*_init_migrator.sql` it writes",
@@ -441,32 +433,10 @@ fn connect(config: &Config, root: &Path, access: Access) -> Result<SqliteBackend
     Ok(backend)
 }
 
-/// A10: every backend but SQLite is `[future]`, and a command that needs a connection
-/// refuses it itself. The dispatcher's refusal is `create`'s, with its own wording.
-fn ensure_sqlite(config: &Config) -> Result<()> {
-    let backend = config.backend();
-    if backend == Backend::Sqlite {
-        return Ok(());
-    }
-
-    Err(Error::with_hint(
-        ErrorCode::E_BACKEND,
-        format!(
-            "backend unsupported: `{}`: edda connects to `{}` only",
-            backend.name(),
-            Backend::Sqlite.name()
-        ),
-        format!(
-            "set `database.backend` to `{}` in edda.yaml",
-            Backend::Sqlite.name()
-        ),
-    ))
-}
-
 /// Runs one planned file through the backend, which commits its body and its row
 /// together (Req 43). A transition keeps the transition state its registration wrote
 /// (Design 2.e) until `apply` clears it once the body has committed.
-fn run_body(backend: &SqliteBackend, planned: &Planned, interrupt: &Interrupt) -> Result<()> {
+fn run_body(backend: &dyn Backend, planned: &Planned, interrupt: &Interrupt) -> Result<()> {
     let sql = body(planned)?;
     let migration = MigrationToRun {
         name: &planned.name,
@@ -506,28 +476,51 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn config_with(backend: Backend) -> Config {
-        Config {
-            database: config::Database {
-                backend,
-                ..config::Database::default()
-            },
-            ..Config::default_for_dir(Path::new("."))
-        }
+    /// A10: postgres is still refused with 9 and `unsupported`, through the shared connect.
+    #[test]
+    fn postgres_is_refused() {
+        let mut config = Config::default_for_dir(Path::new("."));
+        config.database.backend = config::Backend::Postgres;
+        let err = connect(&config, Path::new("."), Access::Execute)
+            .err()
+            .expect("postgres never connects");
+        assert_eq!(err.code.as_i32(), 9);
+        assert!(err.message.contains("unsupported"), "{err}");
+        assert!(err.message.contains("postgres"), "{err}");
     }
 
-    /// A10: an unsupported backend is `E_BACKEND` (9), names the backend it was
-    /// configured with, and says `unsupported`, which is what Req 39's tests read.
+    /// D1 has no read-only handle, so `--dry-run` must itself send nothing but reads.
     #[test]
-    fn non_sqlite_backends_are_refused() {
-        assert!(ensure_sqlite(&config_with(Backend::Sqlite)).is_ok());
+    fn dry_run_sends_no_writes() {
+        use crate::db::d1::D1Backend;
+        use crate::db::d1::fake::FakeTransport;
 
-        for backend in [Backend::Postgres, Backend::D1] {
-            let err = ensure_sqlite(&config_with(backend)).expect_err("only sqlite connects");
-            assert_eq!(err.code, ErrorCode::E_BACKEND);
-            assert_eq!(err.code.as_i32(), 9);
-            assert!(err.message.contains("unsupported"), "{err}");
-            assert!(err.message.contains(backend.name()), "{err}");
+        let project = tempfile::tempdir().unwrap();
+        let config = Config::default_for_dir(project.path());
+        let migrations = config.migrations_dir(project.path());
+        std::fs::create_dir_all(&migrations).unwrap();
+        std::fs::create_dir_all(config.transition_dir(project.path())).unwrap();
+        std::fs::create_dir_all(config.finalization_dir(project.path())).unwrap();
+        std::fs::write(migrations.join("0000_a.sql"), "CREATE TABLE a (x);\n").unwrap();
+        std::fs::write(migrations.join("0001_b.sql"), "CREATE TABLE b (x);\n").unwrap();
+
+        let fake = FakeTransport::new();
+        let backend = D1Backend::new(fake.clone(), "app");
+        backend.create_migrations_table().unwrap();
+        let seeded = fake.requests().len();
+
+        let prepared = prepared_from(config, project.path(), Box::new(backend)).unwrap();
+        assert_eq!(prepared.plan.migrations.len(), 2);
+        print_dry_run(&prepared, &Printer::stdout(true));
+
+        for request in &fake.requests()[seeded..] {
+            let upper = request.to_uppercase();
+            for write in ["INSERT", "UPDATE", "CREATE", "DELETE"] {
+                assert!(
+                    !upper.contains(write),
+                    "`{write}` sent by a dry run: {request}"
+                );
+            }
         }
     }
 

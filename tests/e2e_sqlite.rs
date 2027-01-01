@@ -8,8 +8,8 @@
 //! cargo test                       # everything
 //! ```
 //!
-//! SQLite only: Postgres and D1 are `[future]` backends (Req 5/6, A10), so their E2E
-//! suites land together with their backends (Tech Note 4/5).
+//! SQLite only: D1 has its own target, `e2e_d1`, and Postgres is a `[future]` backend
+//! (Req 5, A10) whose suite lands with it (Tech Note 4).
 
 mod common;
 mod e2e;

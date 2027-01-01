@@ -30,23 +30,28 @@ pub fn header(index: u16, no_transaction: bool) -> String {
 
 /// The SQL body of the migration `name` for `backend`, header excluded.
 ///
-/// SQLite is the only backend with a template (Design 3.b); the others are `[future]`
-/// (Req 5, 6), so naming one is an `E_BACKEND` refusal raised before any file exists
-/// (A18).
+/// SQLite and D1, which speaks SQLite's dialect, have templates (Design 3.b, T705);
+/// Postgres is `[future]` (Req 5), so naming it is an `E_BACKEND` refusal raised before
+/// any file exists (A18).
 pub fn migration_sql(backend: BackendKind, name: &str) -> Result<String> {
     match backend {
         BackendKind::Sqlite => Ok(format!("-- SQLite migration: {name}\n")),
-        BackendKind::Postgres | BackendKind::D1 => Err(not_implemented(backend)),
+        BackendKind::D1 => Ok(format!("-- D1 migration: {name}\n")),
+        BackendKind::Postgres => Err(not_implemented(backend)),
     }
 }
 
 /// Why [`migration_sql`] refused, in the shape A18 fixes: name the backend, name the
-/// one value that does generate files.
+/// values that do generate files.
 fn not_implemented(backend: BackendKind) -> Error {
     Error::with_hint(
         ErrorCode::E_BACKEND,
         format!("backend {backend} is not supported yet"),
-        format!("create with `-d {}`", BackendKind::Sqlite),
+        format!(
+            "create with `-d {}` or `-d {}`",
+            BackendKind::Sqlite,
+            BackendKind::D1
+        ),
     )
 }
 
@@ -104,15 +109,24 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_backends_are_refused_by_name() {
-        for backend in [BackendKind::Postgres, BackendKind::D1] {
-            let err = migration_sql(backend, "add_users").expect_err("only sqlite is templated");
+    fn d1_body_names_the_backend_and_the_migration() {
+        let sql = migration_sql(BackendKind::D1, "add_users").expect("d1 template");
 
-            assert_eq!(err.code, ErrorCode::E_BACKEND);
-            assert_eq!(err.code.as_i32(), 9);
-            assert!(err.message.contains(&backend.to_string()), "{err}");
-            assert!(err.message.contains("is not supported yet"), "{err}");
-            assert_eq!(err.hint.as_deref(), Some("create with `-d sqlite`"));
-        }
+        assert_eq!(sql, "-- D1 migration: add_users\n");
+    }
+
+    #[test]
+    fn unimplemented_backends_are_refused_by_name() {
+        let backend = BackendKind::Postgres;
+        let err = migration_sql(backend, "add_users").expect_err("only sqlite is templated");
+
+        assert_eq!(err.code, ErrorCode::E_BACKEND);
+        assert_eq!(err.code.as_i32(), 9);
+        assert!(err.message.contains(&backend.to_string()), "{err}");
+        assert!(err.message.contains("is not supported yet"), "{err}");
+        assert_eq!(
+            err.hint.as_deref(),
+            Some("create with `-d sqlite` or `-d d1`")
+        );
     }
 }
