@@ -392,8 +392,7 @@ fn live_lifecycle_against_a_throwaway_database() {
 /// The files are the prototype's own, wrangler-style headers included.
 #[test]
 fn blog_drip_prototype_database_is_up_to_date() {
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("example-migrations/blog-drip/migrations");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blog-drip/migrations");
     let fake = FakeTransport::new();
     let stub = Stub::d1(fake.clone());
     let project = Project::new(
