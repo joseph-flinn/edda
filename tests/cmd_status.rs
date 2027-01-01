@@ -12,7 +12,7 @@ use serde_json::json;
 const CONFIG: &str = "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./dev.db } }\n";
 const SQL: &str = "SELECT 1;\n";
 const MIGRATOR: &str = "0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const PENDING_MIGRATIONS: &str = "pending migrations:";
 const PENDING_TRANSITIONS: &str = "pending transitions:";
 const DRIFT: &str = "drift (applied but missing locally):";
@@ -87,7 +87,7 @@ fn in_sync_exits_0() {
         &project.sqlite_path(),
         &[
             (MIGRATOR_ROW, false, false),
-            ("0001_add_users", false, false),
+            ("0001_add_users.sql", false, false),
         ],
     );
 
@@ -115,7 +115,7 @@ fn pending_is_not_an_error() {
     let stdout = stdout_str(&output);
     assert_eq!(
         items(&stdout, PENDING_MIGRATIONS),
-        ["0001_add_users", "0002_backfill"]
+        ["0001_add_users.sql", "0002_backfill.sql"]
     );
     assert_eq!(items(&stdout, PENDING_TRANSITIONS), Vec::<String>::new());
 }
@@ -123,20 +123,20 @@ fn pending_is_not_an_error() {
 /// Criterion 3 (Req 36, Req 26): an applied row with no local file is drift, and drift exits 7.
 #[test]
 fn drift_exits_7() {
-    let project = with_migrator(&[("0004_dropped", false, false)]);
+    let project = with_migrator(&[("0004_dropped.sql", false, false)]);
 
     let output = edda(project.path(), &["status"]);
 
     assert_code(&output, 7);
     let stdout = stdout_str(&output);
     assert!(stdout.contains("drift"), "stdout: {stdout}");
-    assert_eq!(items(&stdout, DRIFT), ["0004_dropped"]);
+    assert_eq!(items(&stdout, DRIFT), ["0004_dropped.sql"]);
 }
 
 /// Criterion 4: drift decides the exit code even while work is pending.
 #[test]
 fn drift_wins_over_pending() {
-    let project = with_migrator(&[("0004_dropped", false, false)]);
+    let project = with_migrator(&[("0004_dropped.sql", false, false)]);
     project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
 
     assert_code(&edda(project.path(), &["status"]), 7);
@@ -153,7 +153,7 @@ fn fail_on_pending_exits_5() {
 
     assert_code(&output, 5);
     let stderr = stderr_str(&output);
-    assert!(stderr.contains("0001_add_users"), "stderr: {stderr}");
+    assert!(stderr.contains("0001_add_users.sql"), "stderr: {stderr}");
 }
 
 /// Criterion 6: the same flag is silent when nothing is queued.
@@ -174,7 +174,7 @@ fn fail_on_pending_clean_exits_0() {
 /// Criterion 7 (A8): drift outranks `--fail-on-pending`.
 #[test]
 fn fail_on_pending_and_drift_exits_7() {
-    let project = with_migrator(&[("0004_dropped", false, false)]);
+    let project = with_migrator(&[("0004_dropped.sql", false, false)]);
     project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
 
     assert_code(&edda(project.path(), &["status", "--fail-on-pending"]), 7);
@@ -246,12 +246,12 @@ fn json_shape() {
         stdout_json(&output),
         json!({
             "ok": true,
-            "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+            "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
             "transitions": [{
-                "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
             }],
             "finalizations": [{
-                "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
             }],
             "drift": [],
             "applied": 1,
@@ -299,7 +299,7 @@ fn json_error_is_one_object() {
 /// machine consumer learns *which* migrations went missing.
 #[test]
 fn json_drift_lists_the_missing_names_beside_the_error() {
-    let project = with_migrator(&[("0004_dropped", false, false)]);
+    let project = with_migrator(&[("0004_dropped.sql", false, false)]);
     project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
     let output = edda(project.path(), &["status", "--json"]);
     assert_code(&output, 7);
@@ -309,7 +309,7 @@ fn json_drift_lists_the_missing_names_beside_the_error() {
     assert_eq!(value["error"]["code"], json!("E_DRIFT"));
     assert_eq!(
         value["drift"],
-        json!([{"index": 4, "name": "0004_dropped", "kind": "migration"}])
+        json!([{"index": 4, "name": "0004_dropped.sql", "kind": "migration"}])
     );
     for key in ["migrations", "transitions", "finalizations", "applied"] {
         assert!(
@@ -331,7 +331,7 @@ fn json_drift_lists_the_missing_names_beside_the_error() {
     // Human mode is unchanged: the report on stdout, no object on either stream.
     let human = edda(project.path(), &["status"]);
     assert_code(&human, 7);
-    assert_eq!(items(&stdout_str(&human), DRIFT), ["0004_dropped"]);
+    assert_eq!(items(&stdout_str(&human), DRIFT), ["0004_dropped.sql"]);
     assert!(
         !stdout_str(&human).contains('{'),
         "stdout: {}",
@@ -342,11 +342,11 @@ fn json_drift_lists_the_missing_names_beside_the_error() {
 /// Criterion 12 (A9): an applied transition still in a transition state is queued work.
 #[test]
 fn transition_in_transition_state_counts_as_pending() {
-    const TRANSITION: &str = "0002_transition_0001_add_users";
+    const TRANSITION: &str = "0002_transition_0001_add_users.sql";
     let project = with_migrator(&[(TRANSITION, true, true)]);
     project.write_migration(
         Folder::TransitionMigrations,
-        &format!("{TRANSITION}.sql"),
+        &TRANSITION.to_string(),
         SQL,
     );
 

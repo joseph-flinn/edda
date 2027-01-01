@@ -87,7 +87,7 @@ const CASES: &[Case] = &[
         exit: 7,
         code: ErrorCode::E_DRIFT,
         setup: || {
-            let project = with_table(&["0004_dropped"]);
+            let project = with_table(&["0004_dropped.sql"]);
             project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
             project
         },
@@ -264,7 +264,7 @@ fn every_failure_is_one_envelope_at_the_same_code() {
 #[test]
 fn success_has_ok_true() {
     let healthy = || {
-        let project = with_table(&["0000_init_migrator"]);
+        let project = with_table(&["0000_init_migrator.sql"]);
         project.write_migration(Folder::Migrations, "0000_init_migrator.sql", SQL);
         project
     };
@@ -277,7 +277,7 @@ fn success_has_ok_true() {
     assert_eq!(stdout(&output).lines().count(), 1, "{}", stdout(&output));
     let value = stdout_json(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["migrations"][0]["name"], "0000_init_migrator");
+    assert_eq!(value["migrations"][0]["name"], "0000_init_migrator.sql");
     assert!(value["transitions"].is_array() && value["finalizations"].is_array());
 
     let project = healthy();
@@ -319,7 +319,7 @@ fn success_has_ok_true() {
 #[test]
 fn a_failing_object_may_carry_payload_keys() {
     let drifted = || {
-        let project = with_table(&["0004_dropped"]);
+        let project = with_table(&["0004_dropped.sql"]);
         project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
         project
     };
@@ -337,7 +337,7 @@ fn a_failing_object_may_carry_payload_keys() {
         ErrorCode::E_DRIFT.as_str(),
         "a payload never replaces `error`: {text}"
     );
-    assert_eq!(envelope["drift"][0]["name"], "0004_dropped", "{text}");
+    assert_eq!(envelope["drift"][0]["name"], "0004_dropped.sql", "{text}");
     assert_eq!(envelope["applied"], 1, "{text}");
     // A payload that is not a map would be dropped rather than printed bare, which is
     // what every other row of `CASES` — an error with nothing to add — prints.

@@ -86,9 +86,9 @@ fn table_rows_returns_rows_sorted_by_name() {
     conn.execute_batch(CREATE_MIGRATIONS_TABLE)
         .expect("create edda_migrations");
     for (name, is_transition, in_transition_state) in [
-        ("0003_add_email", true, true),
-        ("0001_add_users", false, false),
-        ("0002_transition_0001_add_users", true, false),
+        ("0003_add_email.sql", true, true),
+        ("0001_add_users.sql", false, false),
+        ("0002_transition_0001_add_users.sql", true, false),
     ] {
         conn.execute(
             "INSERT INTO edda_migrations (name, is_transition, in_transition_state) \
@@ -102,17 +102,17 @@ fn table_rows_returns_rows_sorted_by_name() {
         project.table_rows(),
         vec![
             (
-                "0001_add_users".to_string(),
+                "0001_add_users.sql".to_string(),
                 "false".to_string(),
                 "false".to_string()
             ),
             (
-                "0002_transition_0001_add_users".to_string(),
+                "0002_transition_0001_add_users.sql".to_string(),
                 "true".to_string(),
                 "false".to_string()
             ),
             (
-                "0003_add_email".to_string(),
+                "0003_add_email.sql".to_string(),
                 "true".to_string(),
                 "true".to_string()
             ),

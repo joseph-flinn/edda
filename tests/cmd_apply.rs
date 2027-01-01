@@ -12,7 +12,7 @@ use common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
 use rusqlite::Connection;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
 
 mod apply {
@@ -33,20 +33,20 @@ mod apply {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines,
-            ["applied 0001_a", "applied 0002_b", "applied 2 migration(s)"],
+            ["applied 0001_a.sql", "applied 0002_b.sql", "applied 2 migration(s)"],
             "stdout: {}",
             stdout(&output)
         );
         assert_eq!(
             project.table_rows(),
-            vec![row(MIGRATOR_ROW), row("0001_a"), row("0002_b")]
+            vec![row(MIGRATOR_ROW), row("0001_a.sql"), row("0002_b.sql")]
         );
         assert_eq!(
             flags(&project.sqlite_path(), TABLE),
             vec![
                 (MIGRATOR_ROW.to_string(), 0, 0),
-                ("0001_a".to_string(), 0, 0),
-                ("0002_b".to_string(), 0, 0)
+                ("0001_a.sql".to_string(), 0, 0),
+                ("0002_b.sql".to_string(), 0, 0)
             ],
             "a plain migration logs 0 for both flags"
         );
@@ -94,10 +94,10 @@ mod apply {
         project.write_migration(Folder::Migrations, "0003_c.sql", &table_sql("c"));
         let output = edda(project.path(), &["apply"]);
         assert_code(&output, 0);
-        assert_eq!(stdout(&output), "applied 0003_c\napplied 1 migration(s)\n");
+        assert_eq!(stdout(&output), "applied 0003_c.sql\napplied 1 migration(s)\n");
         assert_eq!(
             project.table_rows(),
-            vec![row(MIGRATOR_ROW), row("0001_a"), row("0003_c")]
+            vec![row(MIGRATOR_ROW), row("0001_a.sql"), row("0003_c.sql")]
         );
     }
 
@@ -184,7 +184,7 @@ database:
 
         assert_eq!(
             names_in(&project.sqlite_path(), "custom_migrations"),
-            [MIGRATOR_ROW, "0001_a"]
+            [MIGRATOR_ROW, "0001_a.sql"]
         );
         assert!(
             !table_names(&project.sqlite_path())
@@ -224,8 +224,8 @@ database:
 
         let value = stdout_json(&output);
         assert_eq!(value["ok"], true);
-        assert_eq!(value["applied"][0], "0001_a");
-        assert_eq!(value["applied"][1], "0002_b");
+        assert_eq!(value["applied"][0], "0001_a.sql");
+        assert_eq!(value["applied"][1], "0002_b.sql");
     }
 }
 

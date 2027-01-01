@@ -13,7 +13,7 @@ use common::{Folder, Project, assert_code, edda, stderr_str};
 use rusqlite::Connection;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
 const BLOCK_MS: &str = "EDDA_TEST_BLOCK_MS";
 /// Long enough that the signal cannot race the block expiring.

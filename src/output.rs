@@ -131,7 +131,7 @@ pub fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
-/// One entry as `{"index": N, "name": stem, "kind": kind}` (Design 5.a).
+/// One entry as `{"index": N, "name": stored_name, "kind": kind}` (Design 5.a).
 ///
 /// `name` is the [`Entry::stored_name`] a migrations table would hold, so a local file
 /// and the row that recorded it are spelled the same way.
@@ -185,7 +185,7 @@ pub fn planned_json(items: &[Planned]) -> Vec<Value> {
 pub fn drift_json(rows: &[MigrationRow]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
-            let index = MigrationName::parse(&format!("{}.sql", row.name))
+            let index = MigrationName::parse(&row.name)
                 .ok()
                 .map(|name| name.index);
             json!({
@@ -653,7 +653,7 @@ mod tests {
         let inventory = Inventory::for_tests(&[(MIGRATIONS_FOLDER, "0001_add_users.sql")]);
         assert_eq!(
             entries_json(&inventory.migrations),
-            vec![json!({"index": 1, "name": "0001_add_users", "kind": "migration"})]
+            vec![json!({"index": 1, "name": "0001_add_users.sql", "kind": "migration"})]
         );
     }
 
@@ -669,12 +669,12 @@ mod tests {
             list_json(&inventory),
             json!({
                 "ok": true,
-                "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+                "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
                 "transitions": [{
-                    "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                    "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
                 }],
                 "finalizations": [{
-                    "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                    "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
                 }],
             })
         );
@@ -802,14 +802,14 @@ mod tests {
     }
 
     #[test]
-    fn drift_json_indexes_a_stem_and_leaves_an_unknown_name_null() {
+    fn drift_json_indexes_a_file_name_and_leaves_an_unknown_name_null() {
         assert_eq!(
             drift_json(&[
-                MigrationRow::new("0004_dropped", false, false),
+                MigrationRow::new("0004_dropped.sql", false, false),
                 MigrationRow::new("hand_written", true, true),
             ]),
             vec![
-                json!({"index": 4, "name": "0004_dropped", "kind": "migration"}),
+                json!({"index": 4, "name": "0004_dropped.sql", "kind": "migration"}),
                 json!({"index": null, "name": "hand_written", "kind": "transition"}),
             ]
         );

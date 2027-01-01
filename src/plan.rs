@@ -17,7 +17,7 @@ use crate::migration::scan::{Entry, Folder, Inventory};
 /// One local migration the plan will run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Planned {
-    /// The `name` column value: the file stem, lowercased (A6).
+    /// The `name` column value: the file name, lowercased (A6).
     pub name: String,
     pub path: PathBuf,
     pub index: u16,
@@ -179,7 +179,7 @@ mod tests {
         let inv = Inventory::for_tests(&[(MIGRATIONS_FOLDER, "0000_init_migrator.sql")]);
         let plan = build(&inv, &[]);
 
-        assert_eq!(names(&plan.migrations), ["0000_init_migrator"]);
+        assert_eq!(names(&plan.migrations), ["0000_init_migrator.sql"]);
         assert!(plan.register_transitions.is_empty());
         assert!(plan.run_transitions.is_empty());
         assert!(plan.drift.is_empty());
@@ -196,11 +196,11 @@ mod tests {
             (MIGRATIONS_FOLDER, "0002_b.sql"),
         ]);
         let applied = [
-            row("0000_init_migrator", false, false),
-            row("0001_a", false, false),
+            row("0000_init_migrator.sql", false, false),
+            row("0001_a.sql", false, false),
         ];
 
-        assert_eq!(names(&build(&inv, &applied).migrations), ["0002_b"]);
+        assert_eq!(names(&build(&inv, &applied).migrations), ["0002_b.sql"]);
     }
 
     #[test]
@@ -212,7 +212,7 @@ mod tests {
         ]);
         let plan = build(&inv, &[]);
 
-        assert_eq!(names(&plan.migrations), ["0001_a", "0002_b", "0003_c"]);
+        assert_eq!(names(&plan.migrations), ["0001_a.sql", "0002_b.sql", "0003_c.sql"]);
         assert_eq!(
             plan.migrations[2].path.to_str().unwrap(),
             "migrations/0003_c.sql"
@@ -229,11 +229,11 @@ mod tests {
 
         assert_eq!(
             names(&plan.register_transitions),
-            ["0002_transition_0001_a"]
+            ["0002_transition_0001_a.sql"]
         );
-        assert_eq!(names(&plan.run_transitions), ["0002_transition_0001_a"]);
+        assert_eq!(names(&plan.run_transitions), ["0002_transition_0001_a.sql"]);
         assert!(plan.run_transitions[0].is_transition);
-        assert_eq!(names(&plan.migrations), ["0001_a"]);
+        assert_eq!(names(&plan.migrations), ["0001_a.sql"]);
         assert!(plan.drift.is_empty());
     }
 
@@ -244,16 +244,16 @@ mod tests {
             (TRANSITION_FOLDER, "0002_transition_0001_a.sql"),
         ]);
 
-        let running = build(&inv, &[row("0002_transition_0001_a", true, true)]);
+        let running = build(&inv, &[row("0002_transition_0001_a.sql", true, true)]);
         assert!(running.register_transitions.is_empty());
-        assert_eq!(names(&running.run_transitions), ["0002_transition_0001_a"]);
-        assert_eq!(names(&running.migrations), ["0001_a"]);
+        assert_eq!(names(&running.run_transitions), ["0002_transition_0001_a.sql"]);
+        assert_eq!(names(&running.migrations), ["0001_a.sql"]);
 
-        let finished = build(&inv, &[row("0002_transition_0001_a", true, false)]);
+        let finished = build(&inv, &[row("0002_transition_0001_a.sql", true, false)]);
         assert!(finished.register_transitions.is_empty());
         assert!(finished.run_transitions.is_empty());
         assert!(finished.drift.is_empty());
-        assert_eq!(names(&finished.migrations), ["0001_a"]);
+        assert_eq!(names(&finished.migrations), ["0001_a.sql"]);
     }
 
     #[test]
@@ -262,16 +262,16 @@ mod tests {
             (TRANSITION_FOLDER, "0002_transition_0001_a.sql"),
             (TRANSITION_FOLDER, "0004_transition_0003_c.sql"),
         ]);
-        let applied = [row("0004_transition_0003_c", true, true)];
+        let applied = [row("0004_transition_0003_c.sql", true, true)];
         let plan = build(&inv, &applied);
 
         assert_eq!(
             names(&plan.register_transitions),
-            ["0002_transition_0001_a"]
+            ["0002_transition_0001_a.sql"]
         );
         assert_eq!(
             names(&plan.run_transitions),
-            ["0002_transition_0001_a", "0004_transition_0003_c"]
+            ["0002_transition_0001_a.sql", "0004_transition_0003_c.sql"]
         );
     }
 
@@ -282,10 +282,10 @@ mod tests {
             (MIGRATIONS_FOLDER, "0003_finalize_0001_add_users.sql"),
             (FINALIZATION_FOLDER, "0004_finalize_0002_b.sql"),
         ]);
-        let applied = [row("0001_add_users", false, false)];
+        let applied = [row("0001_add_users.sql", false, false)];
         let plan = build(&inv, &applied);
 
-        assert_eq!(names(&plan.migrations), ["0003_finalize_0001_add_users"]);
+        assert_eq!(names(&plan.migrations), ["0003_finalize_0001_add_users.sql"]);
         assert!(!plan.migrations[0].is_transition);
         assert!(plan.run_transitions.is_empty());
         assert!(plan.drift.is_empty());
@@ -295,15 +295,15 @@ mod tests {
     fn drift_lists_missing_applied_rows() {
         let inv = Inventory::for_tests(&[(MIGRATIONS_FOLDER, "0001_a.sql")]);
         let applied = [
-            row("0001_a", false, false),
-            row("0004_gone", false, false),
-            row("0006_transition_0005_gone", true, true),
+            row("0001_a.sql", false, false),
+            row("0004_gone.sql", false, false),
+            row("0006_transition_0005_gone.sql", true, true),
         ];
         let plan = build(&inv, &applied);
 
         assert_eq!(
             drift_names(&plan.drift),
-            ["0004_gone", "0006_transition_0005_gone"]
+            ["0004_gone.sql", "0006_transition_0005_gone.sql"]
         );
         assert!(plan.migrations.is_empty());
         assert!(plan.run_transitions.is_empty());
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn edited_applied_file_is_not_drift() {
         let inv = Inventory::for_tests(&[(MIGRATIONS_FOLDER, "0001_a.sql")]);
-        let plan = build(&inv, &[row("0001_a", false, false)]);
+        let plan = build(&inv, &[row("0001_a.sql", false, false)]);
 
         assert!(plan.drift.is_empty());
         assert!(plan.is_empty());

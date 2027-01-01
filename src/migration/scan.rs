@@ -63,7 +63,7 @@ pub struct Entry {
     /// The folder the file was found in, which is what decides how `apply` treats it.
     pub folder: Folder,
     pub path: PathBuf,
-    /// The `name` column value: the file stem, lowercased (A6, A13).
+    /// The `name` column value: the file name, lowercased (A6, A13).
     pub stored_name: String,
 }
 
@@ -379,7 +379,7 @@ mod tests {
             .expect("a present folder is read like `scan` reads it");
         assert_eq!(
             stored_names(inventory.counted_entries()),
-            ["0001_add_users", "9999_last_one"]
+            ["0001_add_users.sql", "9999_last_one.sql"]
         );
         assert_eq!(inventory.max_index(), Some(9999));
     }
@@ -417,15 +417,15 @@ mod tests {
         );
         assert_eq!(
             stored_names(&inv.migrations),
-            ["0000_init_migrator", "0001_add_users"]
+            ["0000_init_migrator.sql", "0001_add_users.sql"]
         );
         assert_eq!(
             stored_names(&inv.transitions),
-            ["0002_transition_0001_add_users"]
+            ["0002_transition_0001_add_users.sql"]
         );
         assert_eq!(
             stored_names(&inv.finalizations),
-            ["0003_finalize_0001_add_users"]
+            ["0003_finalize_0001_add_users.sql"]
         );
         assert_eq!(inv.migrations[0].folder, MIGRATIONS);
         assert_eq!(inv.transitions[0].folder, TRANSITIONS);
@@ -455,11 +455,11 @@ mod tests {
         let inv = scan_ok(root.path());
         assert_eq!(
             stored_names(&inv.migrations),
-            ["0001_d", "0002_a", "0002_b", "0010_c"]
+            ["0001_d.sql", "0002_a.sql", "0002_b.sql", "0010_c.sql"]
         );
         assert_eq!(
             stored_names(inv.counted_entries()),
-            ["0001_d", "0002_a", "0002_b", "0010_c"]
+            ["0001_d.sql", "0002_a.sql", "0002_b.sql", "0010_c.sql"]
         );
     }
 
@@ -486,7 +486,7 @@ mod tests {
         );
         assert_eq!(
             stored_names(&scan_ok(root.path()).migrations),
-            ["0000_init_migrator"]
+            ["0000_init_migrator.sql"]
         );
     }
 
@@ -502,7 +502,7 @@ mod tests {
 
         assert_eq!(
             stored_names(&scan_ok(root.path()).migrations),
-            ["0000_init_migrator"]
+            ["0000_init_migrator.sql"]
         );
     }
 
@@ -626,7 +626,7 @@ mod tests {
         let inv = scan_ok(root.path());
         assert_eq!(
             stored_names(&inv.migrations),
-            ["0000_init_migrator", "0004_finalize_0000_init_migrator"]
+            ["0000_init_migrator.sql", "0004_finalize_0000_init_migrator.sql"]
         );
         assert!(inv.finalizations.is_empty());
         assert_eq!(inv.max_index(), Some(4));
@@ -664,8 +664,8 @@ mod tests {
             (MIGRATIONS_FOLDER, "0001_a.sql"),
             (TRANSITION_FOLDER, "0002_transition_0001_a.sql"),
         ]);
-        assert_eq!(stored_names(&inv.migrations), ["0001_a", "0002_b"]);
-        assert_eq!(stored_names(&inv.transitions), ["0002_transition_0001_a"]);
+        assert_eq!(stored_names(&inv.migrations), ["0001_a.sql", "0002_b.sql"]);
+        assert_eq!(stored_names(&inv.transitions), ["0002_transition_0001_a.sql"]);
         assert_eq!(inv.finalizations[0].folder, FINALIZATIONS);
         assert_eq!(
             inv.migrations[0].path,
@@ -673,7 +673,7 @@ mod tests {
         );
         assert_eq!(
             stored_names(inv.counted_entries()),
-            ["0001_a", "0002_b", "0002_transition_0001_a"]
+            ["0001_a.sql", "0002_b.sql", "0002_transition_0001_a.sql"]
         );
         assert_eq!(inv.max_index(), Some(2));
     }

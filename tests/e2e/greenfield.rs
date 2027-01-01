@@ -20,10 +20,10 @@ const BASE_FILE: &str = "0001_add_users.sql";
 const TRANSITION_FILE: &str = "0002_transition_0001_add_users.sql";
 const FINALIZATION_FILE: &str = "0003_finalize_0001_add_users.sql";
 
-const MIGRATOR: &str = "0000_init_migrator";
-const BASE: &str = "0001_add_users";
-const TRANSITION: &str = "0002_transition_0001_add_users";
-const FINALIZATION: &str = "0003_finalize_0001_add_users";
+const MIGRATOR: &str = "0000_init_migrator.sql";
+const BASE: &str = "0001_add_users.sql";
+const TRANSITION: &str = "0002_transition_0001_add_users.sql";
+const FINALIZATION: &str = "0003_finalize_0001_add_users.sql";
 
 /// What `edda init` prints on a greenfield project (Design 1.c-e, T400).
 const INIT_LINES: &str = "created edda.yaml\ncreated migrations\ncreated transition_migrations\n\
@@ -38,22 +38,22 @@ const CREATE_LINES: &str = "created migrations/0001_add_users.sql\n\
     consider --no-transaction for long backfills (a single transaction may lock the table)";
 
 /// The deploy step: `apply` runs the migrator and logs its row (Req 10).
-const DEPLOY_LINES: &str = "applied 0000_init_migrator\napplied 1 migration(s)";
+const DEPLOY_LINES: &str = "applied 0000_init_migrator.sql\napplied 1 migration(s)";
 
 /// The Design 2.g plan of the trio, and the line that closes a dry run.
-const PLAN_LINES: &str = "planned migration    0001_add_users\n\
-    planned transition   0002_transition_0001_add_users\n\
+const PLAN_LINES: &str = "planned migration    0001_add_users.sql\n\
+    planned transition   0002_transition_0001_add_users.sql\n\
     dry run: 1 migration(s), 1 transition(s)";
 
 /// `edda status` while the trio is queued (Design 6.b).
-const PENDING_STATUS_LINES: &str = "pending migrations:\n  0001_add_users\n\
-    pending transitions:\n  0002_transition_0001_add_users\n\
+const PENDING_STATUS_LINES: &str = "pending migrations:\n  0001_add_users.sql\n\
+    pending transitions:\n  0002_transition_0001_add_users.sql\n\
     drift (applied but missing locally):\napplied: 1";
 
 /// `edda apply` with the trio queued: the base, then the transition it registers and runs.
-const APPLY_TRIO_LINES: &str = "applied 0001_add_users\n\
-    registered transition 0002_transition_0001_add_users\n\
-    applied transition 0002_transition_0001_add_users\napplied 2 migration(s)";
+const APPLY_TRIO_LINES: &str = "applied 0001_add_users.sql\n\
+    registered transition 0002_transition_0001_add_users.sql\n\
+    applied transition 0002_transition_0001_add_users.sql\napplied 2 migration(s)";
 
 /// `edda finalize 1`: the finalization renamed to `next_id` (A14), the transition kept
 /// under its own name (Design 4.e, 4.f).
@@ -62,7 +62,7 @@ const FINALIZE_LINES: &str = "finalized migrations/0003_finalize_0001_add_users.
 
 /// The finalization runs as a plain migration of `migrations/` (Req 25).
 const APPLY_FINALIZATION_LINES: &str =
-    "applied 0003_finalize_0001_add_users\napplied 1 migration(s)";
+    "applied 0003_finalize_0001_add_users.sql\napplied 1 migration(s)";
 
 /// Real SQL for the three template bodies: each leaves state a later step can observe.
 const BASE_SQL: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);";

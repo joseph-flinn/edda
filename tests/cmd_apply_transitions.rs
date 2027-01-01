@@ -13,11 +13,11 @@ use common::{Folder, Project, assert_code, edda, stderr_str};
 use rusqlite::Connection;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
-const BASE: &str = "0001_add_users";
-const TRANSITION: &str = "0002_transition_0001_add_users";
-const OTHER: &str = "0004_transition_0003_add_posts";
+const BASE: &str = "0001_add_users.sql";
+const TRANSITION: &str = "0002_transition_0001_add_users.sql";
+const OTHER: &str = "0004_transition_0003_add_posts.sql";
 
 /// Test-only (A24): the env hook that stops `apply` between the two DB steps.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
@@ -167,7 +167,7 @@ mod apply_transitions {
         let project = project();
         project.write_migration(
             Folder::TransitionMigrations,
-            &format!("{OTHER}.sql"),
+            &OTHER.to_string(),
             &sync_sql("posts"),
         );
         project.write_migration(
@@ -222,7 +222,7 @@ mod apply_transitions {
 
         assert_eq!(
             project.read_paths().transition_migrations,
-            [format!("{TRANSITION}.sql")]
+            [TRANSITION.to_string()]
         );
     }
 }
@@ -255,7 +255,7 @@ fn write_design(project: &Project) {
     write_base(project);
     project.write_migration(
         Folder::TransitionMigrations,
-        &format!("{TRANSITION}.sql"),
+        &TRANSITION.to_string(),
         &sync_sql("users"),
     );
 }
@@ -263,7 +263,7 @@ fn write_design(project: &Project) {
 fn write_base(project: &Project) {
     project.write_migration(
         Folder::Migrations,
-        &format!("{BASE}.sql"),
+        &BASE.to_string(),
         &create_table("users"),
     );
 }

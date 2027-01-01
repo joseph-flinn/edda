@@ -150,12 +150,12 @@ mod tests {
             value,
             json!({
                 "ok": true,
-                "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+                "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
                 "transitions": [{
-                    "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                    "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
                 }],
                 "finalizations": [{
-                    "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                    "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
                 }],
             })
         );

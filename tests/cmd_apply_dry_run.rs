@@ -15,11 +15,11 @@ use rusqlite::Connection;
 use serde_json::json;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
-const BASE: &str = "0001_add_users";
-const BACKFILL: &str = "0002_backfill";
-const TRANSITION: &str = "0002_transition_0001_add_users";
+const BASE: &str = "0001_add_users.sql";
+const BACKFILL: &str = "0002_backfill.sql";
+const TRANSITION: &str = "0002_transition_0001_add_users.sql";
 
 mod dry_run {
     use super::*;
@@ -59,8 +59,8 @@ mod dry_run {
         assert_eq!(
             stdout(&output).lines().collect::<Vec<_>>(),
             [
-                "planned migration    0001_add_users",
-                "planned migration    0002_backfill",
+                "planned migration    0001_add_users.sql",
+                "planned migration    0002_backfill.sql",
                 "dry run: 2 migration(s), 0 transition(s)",
             ]
         );
@@ -72,12 +72,12 @@ mod dry_run {
         let project = seeded();
         project.write_migration(
             Folder::Migrations,
-            &format!("{BASE}.sql"),
+            &BASE.to_string(),
             &table_sql("users"),
         );
         project.write_migration(
             Folder::Migrations,
-            &format!("{BACKFILL}.sql"),
+            &BACKFILL.to_string(),
             &no_transaction_sql("backfill"),
         );
 
@@ -114,17 +114,17 @@ mod dry_run {
         let project = seeded();
         project.write_migration(
             Folder::Migrations,
-            &format!("{BASE}.sql"),
+            &BASE.to_string(),
             &table_sql("users"),
         );
         project.write_migration(
             Folder::Migrations,
-            &format!("{BACKFILL}.sql"),
+            &BACKFILL.to_string(),
             &table_sql("b"),
         );
         project.write_migration(
             Folder::TransitionMigrations,
-            &format!("{TRANSITION}.sql"),
+            &TRANSITION.to_string(),
             &sync_sql(),
         );
 
@@ -133,9 +133,9 @@ mod dry_run {
         assert_eq!(
             stdout(&output).lines().collect::<Vec<_>>(),
             [
-                "planned migration    0001_add_users",
-                "planned migration    0002_backfill",
-                "planned transition   0002_transition_0001_add_users",
+                "planned migration    0001_add_users.sql",
+                "planned migration    0002_backfill.sql",
+                "planned transition   0002_transition_0001_add_users.sql",
                 "dry run: 2 migration(s), 1 transition(s)",
             ]
         );
@@ -194,7 +194,7 @@ mod dry_run {
         Connection::open(project.sqlite_path()).expect("create an empty dev.db");
         project.write_migration(
             Folder::Migrations,
-            &format!("{BASE}.sql"),
+            &BASE.to_string(),
             &table_sql("users"),
         );
 
@@ -263,7 +263,7 @@ mod dry_run {
         let output = edda(project.path(), &["apply", "--dry-run"]);
         assert_code(&output, 0);
         assert!(
-            stdout(&output).contains("planned migration    0001_add_users"),
+            stdout(&output).contains("planned migration    0001_add_users.sql"),
             "stdout: {}",
             stdout(&output)
         );
@@ -284,17 +284,17 @@ mod dry_run {
 fn write_queue(project: &Project) {
     project.write_migration(
         Folder::Migrations,
-        &format!("{BASE}.sql"),
+        &BASE.to_string(),
         &table_sql("users"),
     );
     project.write_migration(
         Folder::Migrations,
-        &format!("{BACKFILL}.sql"),
+        &BACKFILL.to_string(),
         &no_transaction_sql("backfill"),
     );
     project.write_migration(
         Folder::TransitionMigrations,
-        &format!("{TRANSITION}.sql"),
+        &TRANSITION.to_string(),
         &sync_sql(),
     );
 }

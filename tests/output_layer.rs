@@ -62,7 +62,7 @@ fn a_human_result_is_stdout_and_nothing_else() {
 
     let text = stdout(&output);
     assert!(
-        text.contains("0001_add_users"),
+        text.contains("0001_add_users.sql"),
         "the table is the result: {text}"
     );
     assert_eq!(
@@ -83,7 +83,7 @@ fn a_json_result_is_one_document_on_stdout() {
     assert_eq!(stdout(&output).lines().count(), 1, "{output:?}");
     assert_eq!(
         stdout_json(&output)["migrations"][0]["name"],
-        "0001_add_users"
+        "0001_add_users.sql"
     );
     assert_eq!(stderr_str(&output), "");
 }
@@ -98,7 +98,7 @@ fn progress_lines_join_neither_a_json_document_nor_stderr() {
     assert_code(&text, 0);
     assert_eq!(
         stdout(&text).lines().collect::<Vec<_>>(),
-        ["applied 0001_a", "applied 0002_b", "applied 2 migration(s)"]
+        ["applied 0001_a.sql", "applied 0002_b.sql", "applied 2 migration(s)"]
     );
     assert_eq!(stderr_str(&text), "");
 
@@ -108,7 +108,7 @@ fn progress_lines_join_neither_a_json_document_nor_stderr() {
     assert_code(&json, 0);
 
     assert_eq!(stdout(&json).lines().count(), 1, "{json:?}");
-    assert_eq!(stdout_json(&json)["applied"][0], "0001_a");
+    assert_eq!(stdout_json(&json)["applied"][0], "0001_a.sql");
     assert_eq!(stderr_str(&json), "");
 }
 
@@ -186,7 +186,7 @@ fn a_text_failure_writes_nothing_to_stdout() {
 #[test]
 fn a_drift_run_holds_one_stream_contract_per_format() {
     let drifted = || {
-        let project = project_with_table(&["0004_dropped"]);
+        let project = project_with_table(&["0004_dropped.sql"]);
         project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
         project
     };
@@ -199,7 +199,7 @@ fn a_drift_run_holds_one_stream_contract_per_format() {
         stdout(&text)
     );
     assert!(
-        stderr_str(&text).contains("0004_dropped"),
+        stderr_str(&text).contains("0004_dropped.sql"),
         "stderr: {}",
         stderr_str(&text)
     );

@@ -128,12 +128,12 @@ fn json_matches_spec_shape() {
         value,
         json!({
             "ok": true,
-            "migrations": [{"index": 1, "name": "0001_add_users", "kind": "migration"}],
+            "migrations": [{"index": 1, "name": "0001_add_users.sql", "kind": "migration"}],
             "transitions": [{
-                "index": 2, "name": "0002_transition_0001_add_users", "kind": "transition"
+                "index": 2, "name": "0002_transition_0001_add_users.sql", "kind": "transition"
             }],
             "finalizations": [{
-                "index": 3, "name": "0003_finalize_0001_add_users", "kind": "finalization"
+                "index": 3, "name": "0003_finalize_0001_add_users.sql", "kind": "finalization"
             }],
         })
     );
@@ -168,7 +168,7 @@ fn never_opens_the_database() {
         vec![vec![
             "migrations".to_string(),
             "0001".to_string(),
-            "0001_add_users".to_string(),
+            "0001_add_users.sql".to_string(),
             "migration".to_string()
         ]]
     );

@@ -12,7 +12,7 @@ use common::{Folder, Project, assert_code, edda, stderr_str};
 use rusqlite::Connection;
 
 const MIGRATOR: &str = "migrations/0000_init_migrator.sql";
-const MIGRATOR_ROW: &str = "0000_init_migrator";
+const MIGRATOR_ROW: &str = "0000_init_migrator.sql";
 const TABLE: &str = "edda_migrations";
 
 /// `0002_bad.sql` without the directive: statement 1 builds `half_done`, statement 2
@@ -38,7 +38,7 @@ mod apply_failure {
 
         assert_eq!(
             project.table_rows(),
-            vec![row(MIGRATOR_ROW), row("0001_good")],
+            vec![row(MIGRATOR_ROW), row("0001_good.sql")],
             "only committed migrations are logged"
         );
         let text = stdout(&output);
@@ -72,10 +72,10 @@ mod apply_failure {
 
         let stderr = stderr_str(&output);
         let after = assert_after(&stderr, "applied before failure:", 0);
-        let after = assert_after(&stderr, "0001_good", after);
+        let after = assert_after(&stderr, "0001_good.sql", after);
         let after = assert_after(&stderr, "not applied:", after);
-        let after = assert_after(&stderr, "0002_bad", after);
-        assert_after(&stderr, "0003_after", after);
+        let after = assert_after(&stderr, "0002_bad.sql", after);
+        assert_after(&stderr, "0003_after.sql", after);
     }
 
     /// Criterion 4 (Req 34): the backend's own text — SQLite's message for the failing
@@ -95,7 +95,7 @@ mod apply_failure {
             "stderr must carry the backend message: {stderr}"
         );
         assert!(
-            stderr.contains("0002_bad"),
+            stderr.contains("0002_bad.sql"),
             "the error must name the failing migration: {stderr}"
         );
     }
@@ -130,7 +130,7 @@ mod apply_failure {
             !project
                 .table_rows()
                 .iter()
-                .any(|(name, _, _)| name == "0002_bad"),
+                .any(|(name, _, _)| name == "0002_bad.sql"),
             "a migration without its transaction is still not logged: {:?}",
             project.table_rows()
         );
@@ -169,7 +169,7 @@ mod apply_failure {
         assert!(
             !names
                 .iter()
-                .any(|name| name == "0002_transition_0001_add_users"),
+                .any(|name| name == "0002_transition_0001_add_users.sql"),
             "the failed transition writes no row: {names:?}"
         );
         assert!(
@@ -197,7 +197,7 @@ mod apply_failure {
             "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT);",
         );
         let transition = "0002_transition_0001_add_users.sql";
-        let transition_row = "0002_transition_0001_add_users";
+        let transition_row = "0002_transition_0001_add_users.sql";
         project.write_migration(
             Folder::TransitionMigrations,
             transition,
@@ -244,9 +244,9 @@ mod apply_failure {
             project.table_rows(),
             vec![
                 row(MIGRATOR_ROW),
-                row("0001_good"),
-                row("0002_bad"),
-                row("0003_after"),
+                row("0001_good.sql"),
+                row("0002_bad.sql"),
+                row("0003_after.sql"),
             ],
             "the fixed run fills in the gap without duplicates"
         );

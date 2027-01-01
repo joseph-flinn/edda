@@ -19,7 +19,7 @@ use std::str::FromStr;
 
 /// One row of the migrations table (Tech Note 1).
 ///
-/// `name` is the migration file stem without `.sql` (A6) and is the row identity:
+/// `name` is the migration file name, `.sql` included (A6), and is the row identity:
 /// no checksum column exists, so applied files are compared by name only (A19).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationRow {
@@ -71,7 +71,7 @@ impl Default for RunOpts {
 /// without being applied.
 #[derive(Debug, Clone, Copy)]
 pub struct MigrationToRun<'a> {
-    /// Migration name: the file stem, and the `edda_migrations` row identity (A6).
+    /// Migration name: the file name, and the `edda_migrations` row identity (A6).
     pub name: &'a str,
     /// Raw `.sql` body, split by the backend (T204).
     pub sql: &'a str,

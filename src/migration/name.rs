@@ -172,11 +172,12 @@ pub fn has_sql_extension(file_name: &str) -> bool {
     sql_stem(file_name).is_some()
 }
 
-/// The name stored in the migrations table: the stem without `.sql`, lowercased
-/// (A6, A13). A name without a `.sql` extension is lowercased unchanged.
+/// The name stored in the migrations table: the file name lowercased, extension
+/// included (A6, A13), so `0001_A.SQL` is stored as `0001_a.sql`. A name without a
+/// `.sql` extension is lowercased unchanged.
 pub fn stored_name(file_name: &str) -> String {
     match sql_stem(file_name) {
-        Some(stem) => stem.to_lowercase(),
+        Some(stem) => format!("{}.sql", stem.to_lowercase()),
         None => file_name.to_lowercase(),
     }
 }
@@ -315,12 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn stored_name_strips_extension() {
-        assert_eq!(super::stored_name("0001_add_users.sql"), "0001_add_users");
+    fn stored_name_keeps_a_lowercase_extension() {
+        assert_eq!(super::stored_name("0001_add_users.sql"), "0001_add_users.sql");
         assert_eq!(
             super::stored_name("0002_transition_0001_add_users.SQL"),
-            "0002_transition_0001_add_users"
+            "0002_transition_0001_add_users.sql"
         );
+        assert_eq!(super::stored_name("0003_Mixed.Sql"), "0003_mixed.sql");
         assert_eq!(super::stored_name("notes.md"), "notes.md");
     }
 

@@ -120,8 +120,8 @@ mod init_brownfield {
         assert_eq!(
             insert_statements(&project),
             [
-                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_a', FALSE, FALSE);",
-                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0002_b', FALSE, FALSE);",
+                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_a.sql', FALSE, FALSE);",
+                "INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0002_b.sql', FALSE, FALSE);",
             ]
         );
     }
@@ -136,7 +136,7 @@ mod init_brownfield {
 
         let text = generated(&project);
         assert!(
-            text.contains("VALUES ('0002_transition_0001_a', TRUE, TRUE);"),
+            text.contains("VALUES ('0002_transition_0001_a.sql', TRUE, TRUE);"),
             "{text}"
         );
     }
@@ -151,7 +151,7 @@ mod init_brownfield {
 
         let text = generated(&project);
         assert!(
-            !text.contains("0009_finalize_0001_a"),
+            !text.contains("0009_finalize_0001_a.sql"),
             "a finalization was seeded: {text}"
         );
         assert_migrator_named(&project, "0002_init_migrator.sql");
@@ -171,9 +171,9 @@ mod init_brownfield {
         assert_eq!(
             rows,
             [
-                seed("0001_a", false, false),
-                seed("0002_b", false, false),
-                seed("0003_transition_0002_b", true, true),
+                seed("0001_a.sql", false, false),
+                seed("0002_b.sql", false, false),
+                seed("0003_transition_0002_b.sql", true, true),
             ]
         );
     }

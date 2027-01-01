@@ -43,9 +43,9 @@ fn init_create_apply_status_round_trip() {
     assert_rows(
         project.project(),
         &[
-            ("0000_init_migrator", false, false),
-            ("0001_smoke_change", false, false),
-            ("0002_transition_0001_smoke_change", true, false),
+            ("0000_init_migrator.sql", false, false),
+            ("0001_smoke_change.sql", false, false),
+            ("0002_transition_0001_smoke_change.sql", true, false),
         ],
     );
 

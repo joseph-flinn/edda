@@ -39,11 +39,11 @@ const FINALIZATION_FILE: &str = "0005_finalize_0002_legacy_b.sql";
 const DROP_BASE_FILE: &str = "0006_drop_legacy_column.sql";
 const DROP_FINALIZATION_FILE: &str = "0007_finalize_0006_drop_legacy_column.sql";
 
-const LEGACY_A: &str = "0001_legacy_a";
-const LEGACY_B: &str = "0002_legacy_b";
-const TRANSITION: &str = "0003_transition_0002_legacy_b";
-const INIT_MIGRATOR: &str = "0004_init_migrator";
-const FINALIZATION: &str = "0005_finalize_0002_legacy_b";
+const LEGACY_A: &str = "0001_legacy_a.sql";
+const LEGACY_B: &str = "0002_legacy_b.sql";
+const TRANSITION: &str = "0003_transition_0002_legacy_b.sql";
+const INIT_MIGRATOR: &str = "0004_init_migrator.sql";
+const FINALIZATION: &str = "0005_finalize_0002_legacy_b.sql";
 
 /// `edda init` on a brownfield project: the same five lines as greenfield, and
 /// `next_id == 4` because Req 14 counts the transition folder too.
@@ -55,18 +55,18 @@ const INIT_WARNING: &str = "init_migrator must be applied by itself before any o
 
 /// The Design 2.g plan right after the deploy: the migrator, and the transition the seed
 /// rows left in transition state. Neither legacy file is in it.
-const PLAN_LINES: &str = "planned migration    0004_init_migrator\n\
-    planned transition   0003_transition_0002_legacy_b\n\
+const PLAN_LINES: &str = "planned migration    0004_init_migrator.sql\n\
+    planned transition   0003_transition_0002_legacy_b.sql\n\
     dry run: 1 migration(s), 1 transition(s)";
 
 /// `edda status` with the migrator and the transition queued (Design 6.b).
-const PENDING_STATUS_LINES: &str = "pending migrations:\n  0004_init_migrator\n\
-    pending transitions:\n  0003_transition_0002_legacy_b\n\
+const PENDING_STATUS_LINES: &str = "pending migrations:\n  0004_init_migrator.sql\n\
+    pending transitions:\n  0003_transition_0002_legacy_b.sql\n\
     drift (applied but missing locally):\napplied: 3";
 
 /// `edda apply`: the deployed migrator, then the transition the seed rows marked pending.
-const APPLY_LINES: &str = "applied 0004_init_migrator\n\
-    applied transition 0003_transition_0002_legacy_b\napplied 2 migration(s)";
+const APPLY_LINES: &str = "applied 0004_init_migrator.sql\n\
+    applied transition 0003_transition_0002_legacy_b.sql\napplied 2 migration(s)";
 
 /// `edda finalize 2`: the finalization renamed to `next_id` (A14), the transition moved
 /// under its own name (Design 4.e, 4.f).
@@ -75,7 +75,7 @@ const FINALIZE_LINES: &str = "finalized migrations/0005_finalize_0002_legacy_b.s
 
 /// The finalization applies as a plain migration of `migrations/` (Req 25).
 const APPLY_FINALIZATION_LINES: &str =
-    "applied 0005_finalize_0002_legacy_b\napplied 1 migration(s)";
+    "applied 0005_finalize_0002_legacy_b.sql\napplied 1 migration(s)";
 
 /// `edda create drop_legacy_column -f`: `next_id` is taken after the base of the same
 /// invocation is counted (A14).

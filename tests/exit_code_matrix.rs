@@ -280,7 +280,7 @@ const CASES: &[Case] = &[
         args: &["status"],
         exit: 7,
         setup: || {
-            let project = with_table(&["0004_dropped"]);
+            let project = with_table(&["0004_dropped.sql"]);
             project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
             project
         },
@@ -579,7 +579,7 @@ fn req_34_apply_exits_five_and_logs_only_the_migrations_that_ran() {
     let (project, _) = check(setup, &["apply"], 5);
     assert_eq!(
         row_names(&project),
-        vec!["0001_add_users".to_string()],
+        vec!["0001_add_users.sql".to_string()],
         "Req 34: the run stopped at the failure and logged only what ran"
     );
 }
@@ -624,7 +624,7 @@ fn req_35_dry_run_exits_nine_when_the_database_is_missing() {
 #[test]
 fn req_36_status_exits_zero_when_the_folders_and_the_table_agree() {
     let setup = || {
-        let project = with_table(&["0001_add_users"]);
+        let project = with_table(&["0001_add_users.sql"]);
         project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
         project
     };
@@ -637,7 +637,7 @@ fn req_36_status_exits_zero_when_the_folders_and_the_table_agree() {
 #[test]
 fn req_36_status_exits_seven_on_drift() {
     let setup = || {
-        let project = with_table(&["0004_dropped"]);
+        let project = with_table(&["0004_dropped.sql"]);
         project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
         project
     };
@@ -647,7 +647,7 @@ fn req_36_status_exits_seven_on_drift() {
     let envelope = stdout_json(&drifted);
     assert_eq!(envelope["ok"], false);
     assert_eq!(envelope["error"]["code"], "E_DRIFT");
-    assert_eq!(envelope["drift"][0]["name"], "0004_dropped");
+    assert_eq!(envelope["drift"][0]["name"], "0004_dropped.sql");
 }
 
 /// Req 36 again: pending work is not an error on its own, is one with
@@ -662,7 +662,7 @@ fn req_36_status_exits_five_only_with_fail_on_pending() {
     check(queued, &["status"], 0);
     check(queued, &["status", "--fail-on-pending"], 5);
     let drifted_and_queued = || {
-        let project = with_table(&["0004_dropped"]);
+        let project = with_table(&["0004_dropped.sql"]);
         project.write_migration(Folder::Migrations, "0001_add_users.sql", SQL);
         project
     };
@@ -708,7 +708,7 @@ fn req_37_create_exits_six_when_the_index_space_is_exhausted() {
 #[test]
 fn req_37_finalize_exits_six_when_the_index_space_is_exhausted() {
     let setup = || {
-        let project = with_table(&["0001_add_users"]);
+        let project = with_table(&["0001_add_users.sql"]);
         project.write_migration(Folder::Migrations, EXHAUSTED, SQL);
         project.write_migration(
             Folder::TransitionMigrations,
@@ -903,7 +903,7 @@ fn req_41_the_exit_code_does_not_change_with_the_output_format() {
 #[test]
 fn req_41_a_success_is_the_same_code_in_both_formats() {
     let healthy = || {
-        let project = with_table(&["0000_init_migrator"]);
+        let project = with_table(&["0000_init_migrator.sql"]);
         project.write_migration(Folder::Migrations, "0000_init_migrator.sql", SQL);
         project
     };

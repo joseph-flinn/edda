@@ -36,7 +36,7 @@ const ABSENT_CONFIG: &str =
 const POSTGRES_CONFIG: &str =
     "edda: 1\ndatabase: { backend: postgres, postgres: { url_env: EDDA_DATABASE_URL } }\n";
 
-const MIGRATOR: &str = "0000_init_migrator";
+const MIGRATOR: &str = "0000_init_migrator.sql";
 /// The file that fills the id space (Req 18).
 const LAST_INDEX: &str = "9999_last_one.sql";
 
@@ -74,7 +74,7 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
     assert_code(&greenfield.apply(&[]), 5);
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_one", false, false)],
+        &[(MIGRATOR, false, false), ("0001_one.sql", false, false)],
     );
     assert_eq!(
         tables(project),
@@ -91,7 +91,7 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
     let envelope = stdout_json(&status);
     assert_eq!(
         json_names(&envelope["migrations"]),
-        ["0002_two", "0003_three"],
+        ["0002_two.sql", "0003_three.sql"],
         "`status --json` after the failure",
     );
     assert_eq!(json_names(&envelope["drift"]), Vec::<String>::new());
@@ -107,9 +107,9 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_one", false, false),
-            ("0002_two", false, false),
-            ("0003_three", false, false),
+            ("0001_one.sql", false, false),
+            ("0002_two.sql", false, false),
+            ("0003_three.sql", false, false),
         ],
     );
     assert_eq!(tables(project), ["edda_migrations", "one", "three", "two"],);
@@ -121,7 +121,7 @@ fn apply_failure_rolls_back_and_blocks_the_queue() {
 fn apply_failure_in_transition_leaves_state_flag_set() {
     let greenfield = Greenfield::new();
     let project = greenfield.project();
-    let transition = "0002_transition_0001_add_users";
+    let transition = "0002_transition_0001_add_users.sql";
 
     step(1, "queue a base migration and its transition");
     project.write_migration(
@@ -131,7 +131,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
     );
     project.write_migration(
         Folder::TransitionMigrations,
-        &format!("{transition}.sql"),
+        &transition.to_string(),
         "INSERT INTO users (email) VALUES ('synced@example.com');\n",
     );
 
@@ -145,7 +145,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
+            ("0001_add_users.sql", false, false),
             (transition, true, true),
         ],
     );
@@ -164,7 +164,7 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
+            ("0001_add_users.sql", false, false),
             (transition, true, false),
         ],
     );
@@ -181,12 +181,12 @@ fn apply_failure_in_transition_leaves_state_flag_set() {
 fn drift_detected_and_reported() {
     let greenfield = Greenfield::new();
     let project = greenfield.project();
-    let base = "0001_add_users";
+    let base = "0001_add_users.sql";
 
     step(1, "apply a migration, then lose its file locally");
     project.write_migration(
         Folder::Migrations,
-        &format!("{base}.sql"),
+        &base.to_string(),
         "CREATE TABLE users (id INTEGER);\n",
     );
     assert_code(&greenfield.apply(&[]), 0);
@@ -404,8 +404,8 @@ fn unwritable_sql_file_exits_8() {
         project,
         &[
             (MIGRATOR, false, false),
-            ("0001_add_users", false, false),
-            ("0002_add_posts", false, false),
+            ("0001_add_users.sql", false, false),
+            ("0002_add_posts.sql", false, false),
         ],
     );
 }
@@ -427,12 +427,12 @@ fn interrupt_mid_apply_exits_130() {
     assert_code(&greenfield.apply(&[]), 0);
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users", false, false)],
+        &[(MIGRATOR, false, false), ("0001_add_users.sql", false, false)],
     );
-    let interrupted = "0002_add_posts";
+    let interrupted = "0002_add_posts.sql";
     project.write_migration(
         Folder::Migrations,
-        &format!("{interrupted}.sql"),
+        &interrupted.to_string(),
         "CREATE TABLE posts (id INTEGER);\n",
     );
 
@@ -490,7 +490,7 @@ fn interrupt_mid_apply_exits_130() {
     );
     assert_rows(
         project,
-        &[(MIGRATOR, false, false), ("0001_add_users", false, false)],
+        &[(MIGRATOR, false, false), ("0001_add_users.sql", false, false)],
     );
     assert_eq!(tables(project), ["edda_migrations", "users"]);
 }

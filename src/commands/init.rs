@@ -601,7 +601,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_add_users', FALSE, FALSE);"),
+            text.contains("INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state) VALUES ('0001_add_users.sql', FALSE, FALSE);"),
             "{text}"
         );
         assert!(
@@ -624,7 +624,7 @@ mod tests {
         assert!(project.path().join(MIGRATIONS_FOLDER).is_dir());
         assert!(
             migrator_in(project.path(), "0003_init_migrator.sql")
-                .contains("VALUES ('0002_transition_0001_add_users', TRUE, TRUE);"),
+                .contains("VALUES ('0002_transition_0001_add_users.sql', TRUE, TRUE);"),
         );
     }
 
@@ -640,9 +640,9 @@ mod tests {
         assert_eq!(
             seed_rows(&inventory),
             [
-                MigrationRow::new("0001_c", false, false),
-                MigrationRow::new("0002_transition_0001_b", true, true),
-                MigrationRow::new("0005_a", false, false),
+                MigrationRow::new("0001_c.sql", false, false),
+                MigrationRow::new("0002_transition_0001_b.sql", true, true),
+                MigrationRow::new("0005_a.sql", false, false),
             ]
         );
     }

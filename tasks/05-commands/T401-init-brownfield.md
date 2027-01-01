@@ -38,10 +38,10 @@ the table **and** seeds rows so already-applied local migrations are never re-ru
 3. Test `init_brownfield::seeds_existing_migrations`: the generated file contains, in
    sorted order, the statements
    `INSERT OR IGNORE INTO edda_migrations (name, is_transition, in_transition_state)
-   VALUES ('0001_a', FALSE, FALSE);` and `... ('0002_b', FALSE, FALSE);`.
+   VALUES ('0001_a.sql', FALSE, FALSE);` and `... ('0002_b.sql', FALSE, FALSE);`.
 4. Test `init_brownfield::seeds_transitions_as_transitions`: with
    `transition_migrations/0002_transition_0001_a.sql`, the file contains
-   `VALUES ('0002_transition_0001_a', TRUE, TRUE);` (Req 11).
+   `VALUES ('0002_transition_0001_a.sql', TRUE, TRUE);` (Req 11).
 5. Test `init_brownfield::does_not_seed_finalizations`: with
    `finalization_migrations/0009_finalize_0001_a.sql`, no statement mentions
    `0009_finalize_0001_a` (Req 12).

@@ -242,7 +242,7 @@ mod tests {
 
         assert_eq!(
             Report::new(plan, &inventory, 2).text,
-            "pending migrations:\n  0002_backfill\n\
+            "pending migrations:\n  0002_backfill.sql\n\
              pending transitions:\n\
              drift (applied but missing locally):\n\
              applied: 2"

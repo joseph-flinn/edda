@@ -448,8 +448,8 @@ mod finalize {
         let listing = stdout_json(&edda(project.path(), &["list", "--json"]));
         let names = json_names(&listing, "migrations");
         assert!(
-            names.contains(&"0002_transition_0001_add_users".to_string())
-                && names.contains(&"0003_finalize_0001_add_users".to_string()),
+            names.contains(&"0002_transition_0001_add_users.sql".to_string())
+                && names.contains(&"0003_finalize_0001_add_users.sql".to_string()),
             "{names:?}"
         );
         assert!(json_names(&listing, "transitions").is_empty());
@@ -459,8 +459,8 @@ mod finalize {
         assert_code(&output, 0);
         let text = stdout(&output);
         assert!(
-            text.contains("0002_transition_0001_add_users")
-                && text.contains("0003_finalize_0001_add_users"),
+            text.contains("0002_transition_0001_add_users.sql")
+                && text.contains("0003_finalize_0001_add_users.sql"),
             "the moved files are not both listed: {text}"
         );
         assert!(
