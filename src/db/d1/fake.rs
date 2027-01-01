@@ -1,9 +1,5 @@
-//! An in-memory stand-in for the D1 API (T701), public like [`crate::db::fake`] so the
-//! conformance suite and the E2E stub server can drive [`super::D1Backend`] with it.
-//!
-//! It keeps the behaviours T700 observed on the real service: a request runs in one
-//! transaction and leaves nothing behind when any statement in it fails (§1), and
-//! `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` are refused with D1's message (§2).
+//! In-memory stand-in for the D1 API, keeping what the real service does: a request
+//! is one transaction (D1 findings §1) and transaction statements are refused (§2).
 
 use super::transport::{QueryResult, Transport};
 use crate::db::split::split_statements;
@@ -13,18 +9,16 @@ use rusqlite::types::ValueRef;
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// The start of the message D1 answers a transaction statement with (T700 §2).
 pub const TRANSACTION_REFUSAL: &str = "To execute a transaction, please use the state.storage.transaction() or state.storage.transactionSync() APIs instead of the SQL BEGIN TRANSACTION or SAVEPOINT statements.";
 
 #[derive(Debug)]
 struct State {
     connection: Connection,
     requests: Vec<String>,
-    /// Statements left before the armed one fails; counted across requests.
+    /// Counted across requests, so an autocommit run can be failed mid-migration.
     fail_in: Option<usize>,
 }
 
-/// A [`Transport`] over an in-memory SQLite database. Clones share one database.
 #[derive(Debug, Clone)]
 pub struct FakeTransport {
     state: Arc<Mutex<State>>,
@@ -48,19 +42,15 @@ impl FakeTransport {
         }
     }
 
-    /// Make the `n`th statement received from now on fail (1-based), whichever request
-    /// carries it.
     pub fn fail_statement(&self, n: usize) {
         assert!(n > 0, "statements are counted from 1");
         self.lock().fail_in = Some(n);
     }
 
-    /// Every request body received, oldest first.
     pub fn requests(&self) -> Vec<String> {
         self.lock().requests.clone()
     }
 
-    /// Run `read` against the database directly, outside any request.
     pub fn with_connection<R>(&self, read: impl FnOnce(&Connection) -> R) -> R {
         read(&self.lock().connection)
     }
@@ -162,7 +152,6 @@ fn is_savepoint(text: &str) -> bool {
     first.eq_ignore_ascii_case("SAVEPOINT") || first.eq_ignore_ascii_case("RELEASE")
 }
 
-/// What the HTTP transport produces for a `success: false` body.
 fn d1_error(message: &str) -> Error {
     Error::new(ErrorCode::E_BACKEND, message.to_string())
 }

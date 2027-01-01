@@ -1,4 +1,13 @@
-# T700 — D1 REST API spike: findings
+---
+description: What the Cloudflare D1 REST API actually does, measured against live
+  databases on 2026-12-31 (atomicity, refused statements, response shape, name lookup,
+  auth errors, size limits, wrangler's table). Code comments cite it as
+  "D1 findings §n". Read it before changing src/db/d1/.
+extra-instructions: Account ids, UUIDs and tokens stay redacted. Re-measure before
+  relying on a limit that may have changed.
+---
+
+# D1 REST API findings
 
 Run on 2026-12-31 against a throwaway D1 database through
 `https://api.cloudflare.com/client/v4`, with a user API token holding Account → D1 →
@@ -107,7 +116,7 @@ CREATE TABLE "d1_migrations"(
   header `-- Migration number: 0001 \t <ISO timestamp>` (space, tab, space). edda's
   header parser splits on any whitespace and reads it. edda's file-name grammar
   requires a lowercase slug, so a wrangler file such as `0002_Add_Tags.sql` is
-  rejected by the inventory scan (the T707 behaviour: reported, never renamed).
+  rejected by the inventory scan (reported, never renamed).
 
 Verdict: schema as above; `name` keeps `.sql` and case; orphan rows tolerated
 
@@ -119,27 +128,12 @@ name-filtered query never matches.
 
 Verdict: yes
 
-## Impact on set 8
-
-- A25 stands: questions 1 and 2 are both `yes`.
-- T701: a transactional failure can name the migration and D1's message but not the
-  statement; the error says so instead of guessing. Statements over 100 KB fail with
-  `SQLITE_TOOBIG` and are reported as `E_BACKEND` naming the 100 KB limit. Row reads
-  use column aliases.
-- T702: the lookup picks the exact `name` match client-side. Every 401 maps to one
-  message ("token invalid, or `database.d1.account_id` wrong"); 404/7404 names the
-  database. The 403 case stays in the tests from the documented status only.
-- T707: imported names are lowercased, matching A13; wrangler files with uppercase
-  slugs must be renamed by the user before `edda init`.
-- A6 amended: stored names keep `.sql` (see §9), so wrangler rows import with
-  `lower(name)` alone.
-
 ## 9. Target database `blog-drip-dev` (read-only access, `SELECT` only)
 
 The database this project will migrate, in a separate account from the sandbox.
 
 - Name lookup for `blog-drip` returns both `blog-drip` and `blog-drip-dev`, confirming
-  §4 on real data. Under A26 the dev database is selected with `--env dev` and a
+  §4 on real data. Under A26 (see [decisions](decisions.md)) the dev database is selected with `--env dev` and a
   `dev.edda.yaml` holding `database_name: blog-drip-dev` (the `--dev` flag this spike
   first assumed was removed).
 - `POST /query` with a `SELECT` succeeds with read access.
@@ -170,4 +164,4 @@ Verdict: compatible with edda once A6 keeps `.sql`; no wrangler history to impor
 
 Tables `spike_t`, `spike_posts`, `spike_tags`, `spike_c` and `d1_migrations` (rows
 `0001_add_posts.sql`, `0002_Add_Tags.sql`, `0099_orphan.sql`, `0003_c.sql`) remain
-in the sandbox database for T707 testing.
+in the sandbox database for testing `--import-wrangler`.

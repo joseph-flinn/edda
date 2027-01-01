@@ -1,10 +1,5 @@
-//! An in-memory [`Backend`] so plan and failure tests run without a database
-//! (Tech Note 3).
-//!
-//! State lives behind `Arc<Mutex<..>>`: a test hands the fake to the code under test
-//! and still inspects what it recorded afterwards. Nothing here understands SQL —
-//! `run_sql` splits on `;` and fails on a substring marker, which keeps failure tests
-//! deterministic. The statement splitter that ships is the SQLite one (T204).
+//! Nothing here understands SQL: `run_sql` splits on `;` and fails on a substring
+//! marker, which keeps failure tests deterministic.
 
 use super::split::{Statement, split_statements_in_file};
 use super::{Backend, MigrationRow, MigrationToRun, RunOpts, RunOutcome};
@@ -12,9 +7,6 @@ use crate::error::{Error, ErrorCode, Result};
 use crate::signal::Interrupt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// What [`FakeBackend::create_migrations_table`] records; the fake has no configured
-/// table name, so it names the default from `config` rather than a second copy of it
-/// (Req 19), and real DDL text belongs to the backends.
 fn create_table_marker() -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS {}",
@@ -25,20 +17,15 @@ fn create_table_marker() -> String {
 #[derive(Debug, Default)]
 struct State {
     rows: Vec<MigrationRow>,
-    /// Statements `run_sql` committed, in run order. Row writes are not statements
-    /// here, so callers assert on `applied_rows` instead.
+    /// Row writes are not statements here, so callers assert on `applied_rows` instead.
     committed: Vec<String>,
-    /// Statements an aborted `run_sql` did not commit, in run order.
     discarded: Vec<String>,
-    /// `applied_at` per row, in the order rows were logged: the fake has no
-    /// `CURRENT_TIMESTAMP` default, so it stamps the insert itself (Tech Note 1).
+    /// The fake has no `CURRENT_TIMESTAMP` default, so it stamps the insert itself.
     applied_at: Vec<(String, String)>,
     fail_on_statement: Option<String>,
     table_exists: bool,
 }
 
-/// `ON CONFLICT(name) DO NOTHING`, stamping `applied_at` the way the real table's
-/// `DEFAULT CURRENT_TIMESTAMP` does (Tech Note 1).
 fn apply_row(state: &mut State, name: &str, is_transition: bool, in_transition_state: bool) {
     if !state.rows.iter().any(|row| row.name == name) {
         state
@@ -50,19 +37,16 @@ fn apply_row(state: &mut State, name: &str, is_transition: bool, in_transition_s
     }
 }
 
-/// A [`Backend`] backed by vectors, with knobs to force failures.
 #[derive(Debug, Clone, Default)]
 pub struct FakeBackend {
     state: Arc<Mutex<State>>,
 }
 
 impl FakeBackend {
-    /// A fake with no migrations table, i.e. `edda init` has not run yet.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// A fake whose migrations table already exists, ready to take rows.
     pub fn with_migrations_table() -> Self {
         let fake = Self::new();
         fake.create_migrations_table()
@@ -70,7 +54,6 @@ impl FakeBackend {
         fake
     }
 
-    /// Make any `run_sql` statement containing `marker` fail. Case-sensitive substring.
     pub fn failing_on(self, marker: impl Into<String>) -> Self {
         self.set_fail_on_statement(Some(marker.into()));
         self
@@ -84,16 +67,13 @@ impl FakeBackend {
         self.lock().table_exists = exists;
     }
 
-    /// Statements committed so far, in run order.
     pub fn statements(&self) -> Vec<String> {
         self.lock().committed.clone()
     }
 
-    /// Statements that were run but not committed, oldest first.
     pub fn discarded(&self) -> Vec<String> {
         self.lock().discarded.clone()
     }
-    /// The `applied_at` stamped when `name` was logged, or `None` with no such row.
     pub fn applied_at(&self, name: &str) -> Option<String> {
         self.lock()
             .applied_at
@@ -163,7 +143,6 @@ impl Backend for FakeBackend {
         in_transition_state: bool,
     ) -> Result<()> {
         self.require_table()?;
-        // The first row wins: flags are never updated.
         apply_row(&mut self.lock(), name, is_transition, in_transition_state);
         Ok(())
     }
@@ -193,8 +172,6 @@ impl Backend for FakeBackend {
                 .as_deref()
                 .is_some_and(|marker| statement.contains(marker))
             {
-                // A transactional run leaves nothing behind; an autocommit run keeps
-                // the statements that already landed (Req 43).
                 if opts.in_transaction {
                     state.discarded.append(&mut pending);
                 }
@@ -250,8 +227,6 @@ impl Backend for FakeBackend {
             run += 1;
         }
 
-        // The row write is the fake's `INSERT OR IGNORE`; its table check is the
-        // only way it can fail, and a transactional failure discards everything.
         if !state.table_exists {
             if !m.no_transaction {
                 state.discarded.append(&mut pending);
@@ -277,7 +252,6 @@ impl Backend for FakeBackend {
     }
 }
 
-/// Whether `marker` makes this statement fail, in the shape `run_sql` uses.
 fn statement_result(statement: &Statement, marker: Option<&str>) -> Result<()> {
     match marker.filter(|marker| statement.text.contains(marker)) {
         Some(marker) => Err(Error::with_hint(
@@ -289,8 +263,6 @@ fn statement_result(statement: &Statement, marker: Option<&str>) -> Result<()> {
     }
 }
 
-/// Autocommit keeps the statements that already ran, so the count travels in
-/// the message: a partial application must be made idempotent (Req 43).
 fn partial_failure(failure: Error, run: u32, total: u32) -> Error {
     Error {
         message: format!("{} after {run} of {total} statements", failure.message),
@@ -302,8 +274,6 @@ fn partial_failure(failure: Error, run: u32, total: u32) -> Error {
     }
 }
 
-/// Deliberately naive: `;` separators, comments and quoting are the SQLite splitter's
-/// problem (T204). Empty statements are dropped.
 fn split_statements(sql: &str) -> Vec<String> {
     sql.split(';')
         .map(str::trim)
@@ -425,7 +395,6 @@ mod tests {
     fn insert_then_read_back() {
         let fake = FakeBackend::with_migrations_table();
 
-        // Inserted out of name order; `applied_rows` answers in `name` order.
         fake.insert_applied("0002_transition_0001_add_users", true, true)
             .unwrap();
         fake.insert_applied("0001_add_users", false, false).unwrap();
@@ -482,8 +451,6 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::E_BACKEND);
         assert_eq!(fake.discarded(), ["SELECT 1", "BOOM"]);
-        // The composite never committed: the aborted run is not in the statement log
-        // and the applied rows are exactly what they were before it.
         assert!(!fake.statements().iter().any(|s| s.contains("BOOM")));
         assert_eq!(
             fake.applied_rows().unwrap(),

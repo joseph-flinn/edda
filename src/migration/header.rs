@@ -1,9 +1,5 @@
-//! The leading comment block of a migration file (Req 43; Design 3.f, 3.g).
-//!
-//! A directive is only honoured inside the run of `--` and blank lines at the top of
-//! the file; an `-- edda:` line after the first statement is an ordinary SQL comment.
-//! An unrecognised directive is an `E_USAGE` failure rather than something to ignore,
-//! because a typo would otherwise silently change how the migration runs.
+//! A directive is honoured only in the comment block at the top of the file. An unknown
+//! directive is an error, because a typo would otherwise silently change how it runs.
 
 use crate::error::{Error, ErrorCode, Result};
 
@@ -11,15 +7,12 @@ const MIGRATION_NUMBER_KEY: &str = "migration number:";
 const EDDA_KEY: &str = "edda";
 const NO_TRANSACTION: &str = "no-transaction";
 
-/// A `-- edda:` directive declared by a migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Directive {
-    /// Run the migration in autocommit, statement by statement (Req 43).
     NoTransaction,
 }
 
 impl Directive {
-    /// The directive as it is written in a migration header.
     pub fn as_str(self) -> &'static str {
         match self {
             Directive::NoTransaction => NO_TRANSACTION,
@@ -27,20 +20,14 @@ impl Directive {
     }
 }
 
-/// What a migration's leading comment block declares.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Header {
-    /// The `NNNN` of a `-- Migration number: NNNN` line, when the block has one.
     pub migration_number: Option<u16>,
-    /// The directives named in the block, deduplicated in the order first seen.
+    /// Deduplicated in the order first seen.
     pub directives: Vec<Directive>,
 }
 
 impl Header {
-    /// Parses the leading comment block of `sql`, which came from `file_name`.
-    ///
-    /// `file_name` appears in the message of the `E_USAGE` error raised for an
-    /// unrecognised directive.
     pub fn parse(sql: &str, file_name: &str) -> Result<Header> {
         let mut header = Header::default();
 
@@ -80,7 +67,6 @@ fn unknown_directive(file_name: &str, line_no: usize, found: &str) -> Error {
     )
 }
 
-/// The `--` lines of the leading comment block, with the 1-based line number of each.
 fn leading_comments(sql: &str) -> impl Iterator<Item = (usize, &str)> {
     sql.lines()
         .enumerate()
@@ -92,20 +78,18 @@ fn is_comment(line: &str) -> bool {
     line.trim_start().starts_with("--")
 }
 
-/// The text of a comment line without its `--` marker and surrounding whitespace.
 fn comment_body(line: &str) -> Option<&str> {
     line.trim().strip_prefix("--").map(str::trim)
 }
 
-/// The value of an `-- edda: <value>` line, matched as `^--\s*edda\s*:`.
+/// Matched as `^--\s*edda\s*:`.
 fn edda_directive(body: &str) -> Option<&str> {
     let rest = strip_prefix_ignore_ascii_case(body, EDDA_KEY)?;
     let value = rest.trim_start();
     value.strip_prefix(':').map(str::trim)
 }
 
-/// The `NNNN` of a `-- Migration number: NNNN` line; trailing text such as the
-/// generation timestamp is ignored.
+/// Trailing text such as the generation timestamp is ignored.
 fn migration_number(body: &str) -> Option<u16> {
     let rest = strip_prefix_ignore_ascii_case(body, MIGRATION_NUMBER_KEY)?;
     let digits = rest.split_whitespace().next()?;

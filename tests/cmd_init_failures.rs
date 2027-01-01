@@ -1,8 +1,3 @@
-//! `edda init` failure matrix (T402; Design 1.g; Req 29, 32, 37, 38; A20, A24).
-//!
-//! Every row asserts the exit code *and* that the project holds exactly what it held
-//! before: no half-created folder tree, no stray `edda.yaml`, no partial migrator.
-
 mod common;
 
 use std::fs;
@@ -18,11 +13,8 @@ const TRANSITIONS: &str = "transition_migrations";
 const FINALIZATIONS: &str = "finalization_migrations";
 const CONFIG_FILE: &str = "edda.yaml";
 const DATABASE: &str = "dev.db";
-/// Test-only hook (A24): `init` stops after the named step so a rollback is reachable.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
-/// Every path below `root`, sorted, each file carrying the digest of its bytes. Two equal
-/// snapshots mean the same tree holding the same contents.
 fn snapshot(root: &Path) -> Vec<String> {
     let mut entries = Vec::new();
     walk(root, root, &mut entries);
@@ -62,7 +54,6 @@ fn digest(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Nothing `init` could have written is on disk: no folders, no files, no database.
 fn assert_no_layout(root: &Path) {
     for path in [
         MIGRATIONS,
@@ -104,7 +95,6 @@ fn assert_unchanged(root: &Path, before: &[String]) {
     assert_eq!(snapshot(root), before, "the project tree changed");
 }
 
-/// `edda <args>` with `FAIL_AFTER` set, which [`edda`] cannot express.
 fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)
@@ -114,8 +104,8 @@ fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
         .unwrap_or_else(|err| panic!("`edda init` failed to start: {err}"))
 }
 
-/// Makes a project dir unwritable and puts the mode back on the way out, so a panicking
-/// assertion cannot leave the temp dir undeletable.
+/// Puts the mode back on drop, so a panicking assertion cannot leave the temp dir
+/// undeletable.
 struct Unwritable {
     dir: PathBuf,
     mode: u32,
@@ -273,7 +263,7 @@ fn usage_error_exits_2_before_config() {
         "`init` wrote"
     );
 
-    // A config that would exit 3 is never read when the command line is wrong (Req 29).
+    // A config that would exit 3 is never read when the command line is wrong.
     let broken = Project::with_config("edda: 9\n");
     let output = edda(broken.path(), &["init", "--bogus"]);
     assert_code(&output, 2);

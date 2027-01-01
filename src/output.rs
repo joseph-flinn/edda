@@ -1,13 +1,4 @@
-//! Human and JSON rendering of command results (Design 5.a, 5.b).
-//!
-//! Rendering is kept apart from I/O: every helper here returns the bytes a command
-//! prints instead of writing them, and [`Printer`] is the only thing that decides where
-//! those bytes go — the result on stdout, every log and diagnostic on stderr, and under
-//! `--json` exactly one JSON document on stdout (Req 41, Design 5.a, Design 6.a).
-//!
-//! A failing document is `{"ok":false,"error":{…}}`, and Req 41 lets it carry the
-//! command's own keys beside those two, so a machine consumer still sees the report of a
-//! run that refused to continue ([`error_envelope`]).
+//! Helpers return the bytes a command prints; only [`Printer`] decides where they go.
 
 use std::cell::RefCell;
 use std::fmt::Display;
@@ -22,13 +13,10 @@ use crate::migration::name::{Kind, MigrationName};
 use crate::migration::scan::{Entry, Inventory};
 use crate::plan::{Plan, Planned};
 
-/// Columns are separated by two spaces and padded to the widest cell of the column.
 const COLUMN_GAP: &str = "  ";
 
-/// The indent of a [`section`] item under its heading.
 const ITEM_INDENT: &str = "  ";
 
-/// A fixed-width ASCII table: header row, `-` rule, then the rows (Design 5.b).
 #[derive(Debug, Clone, Default)]
 pub struct Table {
     header: Vec<String>,
@@ -43,7 +31,6 @@ impl Table {
         }
     }
 
-    /// Appends one row, so a caller can build a table from any iterator of cells.
     pub fn push(&mut self, row: impl IntoIterator<Item = impl Into<String>>) -> &mut Self {
         self.rows.push(row.into_iter().map(Into::into).collect());
         self
@@ -57,8 +44,7 @@ impl Table {
         self.rows.is_empty()
     }
 
-    /// Header, `-` rule and rows, padded to the widest cell per column. The last cell
-    /// of a line is never padded, so no line has trailing whitespace.
+    /// The last cell of a line is never padded, so no line has trailing whitespace.
     pub fn render(&self) -> String {
         let widths = self.widths();
         let mut lines = vec![line(&self.header, &widths), rule(&widths)];
@@ -84,7 +70,6 @@ impl Table {
     }
 }
 
-/// Aligns one row: every cell but the last is padded to its column width.
 fn line(cells: &[String], widths: &[usize]) -> String {
     cells
         .iter()
@@ -110,18 +95,14 @@ fn rule(widths: &[usize]) -> String {
         .join(COLUMN_GAP)
 }
 
-/// One line naming a file a run touched: `<verb> <path>` (Design 1, 3.c, 4.e). Every
-/// command that reports files spells them this way, relative to the project root.
 pub fn file_line(verb: &str, path: impl Display) -> String {
     format!("{verb} {path}")
 }
 
-/// One [`file_line`] per touched file, in the order the run touched them.
 pub fn file_lines(verb: &str, paths: &[impl Display]) -> Vec<String> {
     paths.iter().map(|path| file_line(verb, path)).collect()
 }
 
-/// The stable spelling of a [`Kind`] in list output (Design 5.a).
 pub fn kind_label(kind: Kind) -> &'static str {
     match kind {
         Kind::Migrator => "migrator",
@@ -131,10 +112,7 @@ pub fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
-/// One entry as `{"index": N, "name": stored_name, "kind": kind}` (Design 5.a).
-///
-/// `name` is the [`Entry::stored_name`] a migrations table would hold, so a local file
-/// and the row that recorded it are spelled the same way.
+/// `name` is the stored name, so a local file and its row are spelled the same way.
 pub fn entry_json(entry: &Entry) -> Value {
     json!({
         "index": entry.name.index,
@@ -143,13 +121,10 @@ pub fn entry_json(entry: &Entry) -> Value {
     })
 }
 
-/// A folder's entries as JSON, in inventory order (`index` ascending).
 pub fn entries_json(entries: &[Entry]) -> Vec<Value> {
     entries.iter().map(entry_json).collect()
 }
 
-/// The three local folders as one JSON object (Design 5.a, plus the `ok` every command's
-/// success object carries so one envelope parses everywhere - T501 criterion 5).
 pub fn list_json(inventory: &Inventory) -> Value {
     json!({
         "ok": true,
@@ -159,8 +134,7 @@ pub fn list_json(inventory: &Inventory) -> Value {
     })
 }
 
-/// One heading and the items below it, each indented (Design 6.b). The heading is
-/// printed even when there are no items, so an empty part of a report is visible.
+/// The heading prints even with no items, so an empty part of a report is visible.
 pub fn section(heading: &str, items: &[String]) -> String {
     std::iter::once(heading.to_string())
         .chain(items.iter().map(|item| format!("{ITEM_INDENT}{item}")))
@@ -168,9 +142,8 @@ pub fn section(heading: &str, items: &[String]) -> String {
         .join("\n")
 }
 
-/// Queued plan items as `[{"index", "name", "kind"}]`, the shape [`entry_json`] gives a
-/// local file. `kind` follows the row `apply` logs, so a plain migration that lives in
-/// `migrations/` and a finalization moved there both read as `migration`.
+/// `kind` follows the row `apply` logs, so a finalization moved into `migrations/` reads
+/// as `migration`.
 pub fn planned_json(items: &[Planned]) -> Vec<Value> {
     items
         .iter()
@@ -178,10 +151,7 @@ pub fn planned_json(items: &[Planned]) -> Vec<Value> {
         .collect()
 }
 
-/// Applied rows with no local file (Design 6.b) in the same shape as [`planned_json`].
-///
-/// The row name is the only source of an index, so a hand-edited table can hold a name
-/// the grammar does not accept; its `index` is then `null` rather than a guess.
+/// A hand-edited table can hold a name the grammar rejects; its `index` is then `null`.
 pub fn drift_json(rows: &[MigrationRow]) -> Vec<Value> {
     rows.iter()
         .map(|row| {
@@ -195,11 +165,8 @@ pub fn drift_json(rows: &[MigrationRow]) -> Vec<Value> {
         .collect()
 }
 
-/// The name column of a dry run: the longer of its two labels, plus one [`COLUMN_GAP`].
 const PLANNED_COLUMN: usize = "planned transition".len() + 1;
 
-/// One planned file (Design 2.g), marked `[no-transaction]` when it carries the directive
-/// and so will run statement by statement (Req 43).
 pub fn planned_line(planned: &Planned) -> String {
     let label = if planned.is_transition {
         "planned transition"
@@ -218,8 +185,6 @@ pub fn planned_line(planned: &Planned) -> String {
     )
 }
 
-/// Both renderings of `apply --dry-run`: the closing line of the plan and the A7 object,
-/// `planned_line` being how each queued file reads above it.
 pub fn dry_run_summary(plan: &Plan) -> (String, Value) {
     let human = if plan.is_empty() {
         "nothing to apply".to_string()
@@ -242,7 +207,6 @@ pub fn dry_run_summary(plan: &Plan) -> (String, Value) {
     )
 }
 
-/// One planned file in the A7 shape: its name and how it will run, in run order.
 fn dry_run_entries(items: &[Planned]) -> Vec<Value> {
     items
         .iter()
@@ -262,11 +226,8 @@ fn kind_of(is_transition: bool) -> &'static str {
     })
 }
 
-/// The stdout object of a failed `--json` run: [`Error::to_json`] plus the keys of the
-/// payload the error carries, merged in beside `ok` and `error`.
-///
-/// Req 41 pins `ok` and `error`, so a payload key that collides with one of them is
-/// dropped rather than replacing it, as is a payload that is not an object.
+/// A payload key that collides with `ok` or `error` is dropped rather than replacing it,
+/// as is a payload that is not an object.
 ///
 /// ```
 /// use edda::error::{ErrorCode, Error};
@@ -296,12 +257,8 @@ pub fn error_envelope(error: &Error) -> Value {
     envelope
 }
 
-/// The single place a run decides where its bytes go (Req 41, Design 5.a, Design 6.a):
-/// the result on stdout, logs and diagnostics on stderr, and under `--json` one JSON
-/// document on stdout and nothing human.
-///
-/// The writers sit behind a [`RefCell`] so every method takes `&self`: a command builds
-/// one printer and passes it down the call chain without threading `&mut`.
+/// Under `--json`, stdout carries exactly one JSON document and nothing human. The
+/// writers sit behind a [`RefCell`] so every method takes `&self`.
 pub struct Printer {
     json: bool,
     out: RefCell<Box<dyn Write>>,
@@ -309,7 +266,6 @@ pub struct Printer {
 }
 
 impl Printer {
-    /// The printer of a real run, writing to the process streams.
     pub fn stdout(json: bool) -> Printer {
         Printer {
             json,
@@ -318,9 +274,6 @@ impl Printer {
         }
     }
 
-    /// A printer wired to two buffers, so stream discipline is assertable without a
-    /// child process: the returned handles hold what would have reached stdout and
-    /// stderr respectively.
     pub fn for_tests(json: bool) -> (Printer, Arc<Mutex<String>>, Arc<Mutex<String>>) {
         let (out, err) = (Shared::default(), Shared::default());
         let printer = Printer {
@@ -336,7 +289,6 @@ impl Printer {
         self.json
     }
 
-    /// The result of a run: `human` on stdout, or [`Printer::document`] under `--json`.
     pub fn result(&self, human: &str, value: Value) {
         if self.json {
             self.document(&value);
@@ -345,34 +297,27 @@ impl Printer {
         }
     }
 
-    /// The run's one JSON document on stdout, and nothing at all in text mode.
     pub fn document(&self, value: &Value) {
         if self.json {
             self.write(&self.out, &value.to_string());
         }
     }
 
-    /// A human-only line on stdout, such as the progress of a run: a `--json` run owes
-    /// the stream exactly one document, so these are dropped there.
+    /// Dropped under `--json`, which owes stdout exactly one document.
     pub fn human(&self, text: impl Display) {
         if !self.json {
             self.write(&self.out, &text.to_string());
         }
     }
 
-    /// A diagnostic: always stderr, so a `--json` run keeps stdout for its object.
     pub fn log(&self, message: impl Display) {
         self.write(&self.err, &message.to_string());
     }
 
-    /// [`Printer::log`] with the `warning: ` the spec'd lines carry.
     pub fn warn(&self, message: impl Display) {
         self.log(format_args!("warning: {message}"));
     }
 
-    /// A failed run: `--json` gets [`error_envelope`] as its only stdout document, and
-    /// both modes get the message and hint as stderr diagnostics. Stdout never carries
-    /// the human rendering.
     pub fn error(&self, error: &Error) {
         if self.json {
             self.document(&error_envelope(error));
@@ -384,7 +329,7 @@ impl Printer {
         }
     }
 
-    /// One line, flushed so a diagnostic written later cannot overtake it.
+    /// Flushed so a diagnostic written later cannot overtake it.
     fn write(&self, sink: &RefCell<Box<dyn Write>>, text: &str) {
         let mut sink = sink.borrow_mut();
         let _ = sink
@@ -394,7 +339,6 @@ impl Printer {
     }
 }
 
-/// A `String` a [`Printer`] can write to while a test keeps a handle on it.
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<String>>);
 
@@ -560,7 +504,6 @@ mod tests {
         assert_eq!(value["ok"], false);
         assert_eq!(value["error"]["code"], "E_DRIFT");
         assert_eq!(value["drift"][0]["name"], "0004_dropped");
-        // The payload is stdout only; the diagnostics stay the message and hint.
         assert_eq!(buffer(&err), "drift: 0004_dropped\n");
         let (printer, out, err) = Printer::for_tests(false);
         printer.error(&drift());

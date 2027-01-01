@@ -1,9 +1,3 @@
-//! `edda finalize` when a move does not finish (T410; Req 22, 38; A24).
-//!
-//! The moves go through a staging folder and `rename`, so a run that stops halfway puts
-//! the same bytes back on the original paths: neither file is ever in two folders or in
-//! none, and nothing of the run survives it.
-
 mod common;
 
 use std::fs;
@@ -13,7 +7,6 @@ use std::process::Output;
 use assert_cmd::Command;
 use common::{Folder, Project, assert_code, edda, stderr_str};
 
-/// Test-only hook (A24): `finalize` stops after the named move.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
 const MIGRATIONS: &str = "migrations";
@@ -34,7 +27,6 @@ database:
   sqlite: { path: dev.db }
 ";
 
-/// Fixture `F`: the base migration and both companions of base index 1.
 fn fixture() -> Project {
     let project = Project::with_config(CONFIG);
     for folder in [MIGRATIONS, TRANSITIONS, FINALIZATIONS] {
@@ -58,7 +50,6 @@ fn fixture() -> Project {
     project
 }
 
-/// `edda finalize 1` with the test hook set to stop after `step`.
 fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)
@@ -68,8 +59,6 @@ fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
         .expect("`edda finalize` failed to start")
 }
 
-/// Every file under `root` as `<digest> <path>`, sorted: two equal snapshots are the same
-/// tree holding the same bytes.
 fn snapshot(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -205,7 +194,7 @@ fn a_hook_that_names_no_move_changes_nothing() {
 
     let output = edda_failing_after(project.path(), "folders");
 
-    // `folders` is a step of `init`, not of `finalize`: an unmatched hook is inert (A24).
+    // `folders` is a step of `init`, not of `finalize`: an unmatched hook is inert.
     assert_code(&output, 0);
     assert!(project.read_paths().transition_migrations.is_empty());
     assert!(staging_dirs(project.path()).is_empty());
@@ -258,8 +247,6 @@ fn sorted(values: &[&str]) -> Vec<String> {
     values
 }
 
-/// The paths of a run that fails at the second move, as the user would see them: no
-/// file of the project is left behind in a folder it did not start in.
 #[test]
 fn an_undone_run_leaves_every_file_in_its_own_folder() {
     let project = fixture();

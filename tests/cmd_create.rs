@@ -1,6 +1,3 @@
-//! `edda create` writes one indexed, backend-templated migration (T403; Design 3.a,
-//! 3.b, 3.e, Req 18, 20, 21, A18).
-
 mod common;
 
 use common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
@@ -11,8 +8,6 @@ use predicates::Predicate;
 
 const MIGRATIONS: &str = "migrations";
 
-/// A project `edda init` laid out: `edda.yaml`, the three folders and
-/// `migrations/0000_init_migrator.sql`, so the next index is `0001`.
 fn initialized() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
@@ -30,7 +25,6 @@ fn read(project: &Project, relative: &str) -> String {
         .unwrap_or_else(|err| panic!("read `{relative}`: {err}"))
 }
 
-/// Criterion 2: the header line and the blank line that ends the comment block.
 fn assert_header(text: &str, index: &str) {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default().to_string();
@@ -46,7 +40,6 @@ fn assert_header(text: &str, index: &str) {
     assert_eq!(lines.next(), Some(""), "line 2 is blank by default");
 }
 
-/// Criterion 1.
 #[test]
 fn creates_numbered_file_in_migrations() {
     let project = initialized();
@@ -68,8 +61,6 @@ fn creates_numbered_file_in_migrations() {
     );
 }
 
-/// Criteria 2 and 11: the header grammar, and SQLite as the default template
-/// (Design 3.b).
 #[test]
 fn header_format_and_sqlite_is_the_default() {
     let project = initialized();
@@ -84,7 +75,6 @@ fn header_format_and_sqlite_is_the_default() {
     assert!(!header.no_transaction());
 }
 
-/// Criterion 3.
 #[test]
 fn increments_past_existing_index() {
     let project = initialized();
@@ -105,13 +95,6 @@ fn increments_past_existing_index() {
     );
 }
 
-/// Criteria 5 and A18: `-d postgres` overrides the file, is refused, and nothing is
-/// written. The resolution the refusal rests on is asserted in
-/// `commands::create::tests::a_d_override_resolves_before_the_backend_is_refused`.
-///
-/// The refusal text is A18's `backend unsupported`, which the orchestrator-owned
-/// dispatcher prints before `create` runs; `template::migration_sql`'s own refusal says
-/// `is not supported yet` (asserted in `src/template.rs` and `src/commands/create.rs`).
 #[test]
 fn d_postgres_refuses_and_writes_nothing() {
     let project = initialized();
@@ -126,12 +109,10 @@ fn d_postgres_refuses_and_writes_nothing() {
     assert_eq!(project.read_paths().migrations, ["0000_init_migrator.sql"]);
 }
 
-/// A backend refusal, either wording: the dispatcher's (A18) or the template's.
 fn is_backend_refusal(stderr: &str) -> bool {
     stderr.contains("not supported") || stderr.contains("unsupported")
 }
 
-/// T705 criterion 1: D1 speaks SQLite, so `-d d1` writes a file like `-d sqlite` does.
 #[test]
 fn create_d1_writes_file() {
     let project = initialized();
@@ -148,7 +129,6 @@ fn create_d1_writes_file() {
     );
 }
 
-/// T705 criterion 2.
 #[test]
 fn create_d1_header_parses() {
     let project = initialized();
@@ -162,7 +142,6 @@ fn create_d1_header_parses() {
     assert!(header.no_transaction());
 }
 
-/// T705 criterion 3.
 #[test]
 fn create_d1_companions() {
     let project = initialized();
@@ -175,7 +154,6 @@ fn create_d1_companions() {
     assert_eq!(paths.finalization_migrations.len(), 1, "{paths:?}");
 }
 
-/// Criterion 7 (Req 33, Design 3.i).
 #[test]
 fn missing_folders_exit_4() {
     let project = Project::new();
@@ -190,7 +168,6 @@ fn missing_folders_exit_4() {
     assert!(!project.path().join(MIGRATIONS).exists());
 }
 
-/// Criterion 8.
 #[test]
 fn invalid_name_exit_2() {
     let project = initialized();
@@ -202,7 +179,6 @@ fn invalid_name_exit_2() {
     assert_eq!(project.read_paths().migrations, ["0000_init_migrator.sql"]);
 }
 
-/// Criterion 9 (Req 37).
 #[test]
 fn id_exhausted_exit_6_no_file() {
     let project = initialized();
@@ -217,7 +193,6 @@ fn id_exhausted_exit_6_no_file() {
     );
 }
 
-/// Criterion 10 (Req 21): every name `create` writes is one the grammar owns.
 #[test]
 fn file_names_parse_with_our_grammar() {
     let project = initialized();
@@ -246,7 +221,6 @@ fn file_names_parse_with_our_grammar() {
     }
 }
 
-/// A21: `--json` reports the created path instead of the human line.
 #[test]
 fn json_names_the_created_file() {
     let project = initialized();
@@ -260,7 +234,6 @@ fn json_names_the_created_file() {
     );
 }
 
-/// Refuse-to-overwrite is an `E_IO` failure naming the path (Req 38).
 #[test]
 fn an_occupied_path_exits_8() {
     let project = initialized();

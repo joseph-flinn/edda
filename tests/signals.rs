@@ -1,9 +1,5 @@
-//! Integration tests for real SIGINT delivery (T005): Ctrl-C exits 130 (Req 26)
-//! and nothing else rides on SIGINT (Req 40). The `EDDA_TEST_BLOCK_MS` hook
-//! (A24) opens a window in which the signal is guaranteed to arrive mid-run; every
-//! case starts by removing that hook, so the parent environment cannot decide one.
-//!
-//! The signal is delivered with `kill -INT` so the suite gains no libc dev dependency.
+//! Every case clears `EDDA_TEST_BLOCK_MS` first, so the parent environment cannot decide
+//! one. The signal is sent with `kill -INT`, so the suite needs no libc dependency.
 
 mod common;
 
@@ -17,7 +13,6 @@ const BLOCK_MS: &str = "EDDA_TEST_BLOCK_MS";
 /// Long enough that the signal cannot race the block expiring.
 const LONG_BLOCK: &str = "5000";
 
-/// `edda <args>` in `cwd`, stdio piped, with the test-only block hook cleared.
 fn edda(args: &[&str], cwd: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_edda"));
     cmd.current_dir(cwd)
@@ -37,8 +32,8 @@ fn sigint_exits_130() {
         .spawn()
         .expect("`edda version` failed to start");
 
-    // The process has to be alive inside the block when the signal lands, else the
-    // assertion would only prove that `edda version` finishes on its own.
+    // The process must be alive inside the block when the signal lands, else this would
+    // only prove that `edda version` finishes on its own.
     std::thread::sleep(Duration::from_millis(500));
     assert!(
         child

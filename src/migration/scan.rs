@@ -1,10 +1,6 @@
-//! The three migration folders read into one deterministic inventory (Req 9, 21, 25; A13, A17).
-//!
-//! Entries are grouped by the folder they were found in, never by the kind their name
-//! parses to: a `*_finalize_*.sql` file that was moved into `migrations/` is counted and
-//! applied as an ordinary migration (Req 25). A stray file or an unparsable name is a
-//! hard `E_IO` failure rather than something to ignore, because it usually means the
-//! folder is not an edda folder.
+//! Entries are grouped by the folder they were found in, not by the kind their name
+//! parses to: a finalization moved into `migrations/` is an ordinary migration. A stray
+//! file is a hard error, because it usually means the folder is not an edda folder (A17).
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,7 +10,6 @@ use crate::config::{Config, FINALIZATION_FOLDER, MIGRATIONS_FOLDER, TRANSITION_F
 use crate::error::{Error, ErrorCode, Result};
 use crate::migration::name::{MigrationName, NameError, has_sql_extension, stored_name};
 
-/// One of the three folders migrations live in (Design 1.c).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Folder {
     Migrations,
@@ -22,7 +17,6 @@ pub enum Folder {
     FinalizationMigrations,
 }
 
-/// Every folder, in scan order and in the order `edda list` reports them (Design 5.a).
 pub const ALL_FOLDERS: [Folder; 3] = [
     Folder::Migrations,
     Folder::TransitionMigrations,
@@ -30,7 +24,6 @@ pub const ALL_FOLDERS: [Folder; 3] = [
 ];
 
 impl Folder {
-    /// The folder's name on disk.
     pub fn as_str(self) -> &'static str {
         match self {
             Folder::Migrations => MIGRATIONS_FOLDER,
@@ -39,7 +32,6 @@ impl Folder {
         }
     }
 
-    /// The folder of a project rooted at `root`, honouring `config.dir`.
     pub fn dir(self, cfg: &Config, root: &Path) -> PathBuf {
         match self {
             Folder::Migrations => cfg.migrations_dir(root),
@@ -48,7 +40,6 @@ impl Folder {
         }
     }
 
-    /// The folder a path component names, as in [`Inventory::for_tests`].
     pub fn parse(name: &str) -> Option<Folder> {
         ALL_FOLDERS
             .into_iter()
@@ -56,53 +47,39 @@ impl Folder {
     }
 }
 
-/// One migration file found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: MigrationName,
-    /// The folder the file was found in, which is what decides how `apply` treats it.
     pub folder: Folder,
     pub path: PathBuf,
-    /// The `name` column value: the file name, lowercased (A6, A13).
     pub stored_name: String,
 }
 
 impl Entry {
-    /// The file's SQL. A file that cannot be read is an `E_IO` failure (Req 38).
     pub fn read_sql(&self) -> Result<String> {
         fs::read_to_string(&self.path).map_err(|source| Error::io(self.path.display(), source))
     }
 }
 
-/// Everything edda found locally, each folder sorted by `(index, stored_name)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inventory {
     pub migrations: Vec<Entry>,
     pub transitions: Vec<Entry>,
     pub finalizations: Vec<Entry>,
-    /// `migrations` + `transitions`: the entries that consume an index (Req 14, A4).
+    /// `migrations` + `transitions`: the entries that consume an index (A4).
     counted: Vec<Entry>,
 }
 
 impl Inventory {
-    /// Reads the three migration folders of the project rooted at `root`.
     pub fn scan(root: &Path, cfg: &Config) -> Result<Inventory> {
         scan_with(root, cfg, Missing::Report)
     }
-    /// [`Inventory::scan`] with an absent folder read as empty rather than reported as
-    /// an uninitialized project: the caller is about to create the folders, and needs
-    /// the indexes already on disk to decide whether it may write at all (Req 37).
-    ///
-    /// Only the missing-folder check is relaxed. A folder that exists is read with the
-    /// same hard rules as [`Inventory::scan`], so a stray file or an unparsable name
-    /// still fails (Req 21, A17).
+    /// An absent folder reads as empty: the caller is about to create it. A folder that
+    /// exists is still read with the hard rules of [`Inventory::scan`].
     pub fn scan_tolerant(root: &Path, cfg: &Config) -> Result<Inventory> {
         scan_with(root, cfg, Missing::Empty)
     }
 
-    /// An inventory built from `(folder name, file name)` pairs, so tests need no
-    /// filesystem: `Inventory::for_tests(&[(MIGRATIONS_FOLDER, "0000_init_migrator.sql")])`.
-    ///
     /// Panics when a folder or a file name is not one edda accepts.
     pub fn for_tests(files: &[(&str, &str)]) -> Inventory {
         let mut folders: [Vec<Entry>; 3] = std::array::from_fn(|_| Vec::new());
@@ -118,7 +95,6 @@ impl Inventory {
         Inventory::new(migrations, transitions, finalizations)
     }
 
-    /// Every entry under `migrations` and `transition_migrations`, sorted (Req 14).
     pub fn counted_entries(&self) -> &[Entry] {
         &self.counted
     }
@@ -127,7 +103,6 @@ impl Inventory {
         self.counted.iter()
     }
 
-    /// The highest index among [`Inventory::counted_entries`], `None` when there are none.
     pub fn max_index(&self) -> Option<u16> {
         self.counted.iter().map(|entry| entry.name.index).max()
     }
@@ -151,12 +126,9 @@ impl Inventory {
     }
 }
 
-/// What an absent migration folder means to the caller of a scan.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Missing {
-    /// An uninitialized project (Req 33): `E_NOT_INITIALIZED` with `edda init` as hint.
     Report,
-    /// Nothing has been written here yet, which is what an empty folder means.
     Empty,
 }
 
@@ -240,8 +212,7 @@ fn read_folder(
     Ok(entries)
 }
 
-/// A folder's entries, sorted so a scan is reproducible. Dotfiles and directories are
-/// not migrations (Req 21, A17); a non-`.sql` file is reported by the caller.
+/// Sorted so a scan is reproducible. Dotfiles and directories are skipped (A17).
 fn migration_candidates(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files: Vec<(String, PathBuf)> = fs::read_dir(dir)
         .map_err(|source| Error::io(dir.display(), source))?
@@ -295,7 +266,6 @@ mod tests {
     const TRANSITIONS: Folder = Folder::TransitionMigrations;
     const FINALIZATIONS: Folder = Folder::FinalizationMigrations;
 
-    /// A project root holding `folders`, with `files` written into them.
     fn project(folders: &[Folder], files: &[(Folder, &str)]) -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("temp dir");
         let cfg = Config::default_for_dir(root.path());

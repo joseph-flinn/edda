@@ -1,14 +1,6 @@
-//! `edda init` — the project layout of Design 1 (Req 10-12, 14, 17).
-//!
-//! `init` writes files and nothing else: it opens no connection and applies nothing.
-//! The migrations table — and, for a brownfield project, the rows that mark the
-//! migrations already on disk as applied (A16) — arrive when the `*_init_migrator.sql`
-//! written here is applied later.
-//!
-//! Every refusal (Req 32, 37) is decided before the first byte is written, each file is
-//! staged in a temp folder and `rename`d onto its path, and any failure removes what the
-//! run created, so a failing `init` leaves no half-created tree and no partially written
-//! file (Req 38).
+//! `init` writes files and opens no connection: the migrations table, and for a
+//! brownfield project the rows marking existing migrations applied (A16), arrive when
+//! the generated `*_init_migrator.sql` is applied later.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,34 +18,26 @@ use crate::migration::scan::{Folder, Inventory};
 use crate::output::{self, Printer};
 use crate::template;
 
-/// Tail of the migrator file name, preceded by the index Design 1.d allocates for it.
 const MIGRATOR_SUFFIX: &str = "init_migrator.sql";
 
-/// Design 1.f: the seeded rows only protect a deploy that applies them on their own.
+/// The seeded rows only protect a deploy that applies them on their own.
 const STANDALONE_WARNING: &str =
     "init_migrator must be applied by itself before any other migration";
 
-/// `--import-wrangler` hands the database over from wrangler to edda for good (A29).
 const WRANGLER_NOTE: &str = "init_migrator imports the migrations wrangler applied: apply it by itself, \
     then stop using `wrangler d1 migrations apply` on this database";
 
-/// What one `init` invocation did.
 #[derive(Debug)]
 struct Outcome {
-    /// Created paths relative to the project root, in creation order.
     created: Vec<PathBuf>,
-    /// Rows seeded into the migrator file; empty when the project was greenfield (A16).
     seeds: Vec<SeedRow>,
-    /// The wrangler table imported from, with `--import-wrangler` (A29).
     wrangler_table: Option<String>,
 }
 
-/// Test-only (A24): the write step after which `init` fails, so the rollback of Req 38 is
-/// testable without an unwritable disk. Unset or unmatched, `init` behaves normally.
+/// Test-only (A24): the write step after which `init` fails, so the rollback is
+/// testable without an unwritable disk.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
-/// The write steps of [`Plan::commit`], in commit order, each named as [`FAIL_AFTER`]
-/// names it.
 #[derive(Clone, Copy)]
 enum Step {
     Yaml,
@@ -70,7 +54,6 @@ impl Step {
         }
     }
 
-    /// Fails once `self` is on disk, when `EDDA_TEST_FAIL_AFTER` names this step (A24).
     fn fail_if_requested(self) -> Result<()> {
         if std::env::var(FAIL_AFTER).is_ok_and(|step| step == self.name()) {
             return Err(Error::new(
@@ -82,7 +65,6 @@ impl Step {
     }
 }
 
-/// `edda init` — writes the layout and reports each created path (Design 1, A2).
 pub fn init(args: &InitArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
@@ -102,30 +84,19 @@ pub fn init(args: &InitArgs, env: Option<&str>, json: bool) -> Result<()> {
     if outcome.wrangler_table.is_some() {
         printer.warn(WRANGLER_NOTE);
     } else if !outcome.seeds.is_empty() {
-        // Req 41: stdout holds the JSON object alone, so the warning is always stderr.
         printer.warn(STANDALONE_WARNING);
     }
 
     Ok(())
 }
 
-/// Writes the layout of Design 1 under `cwd`, returning what was created, relative to
-/// the project root, in creation order.
 fn initialize(args: &InitArgs, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
-    // An absent `edda.yaml` is `init`'s own job (Req 31); an existing one that does not
-    // load is exit 3 and is never repaired (A15).
     let (config, root) = Context::for_command(CommandId::Init, cwd, env)?;
     plan(&config, args, &root, &config_file_name(env))?.commit()
 }
 
-/// Reads everything the run needs and decides every path and every byte it will write,
-/// so each refusal happens while the tree is still untouched (Req 32, 37; A20).
-///
-/// The already-initialized check comes first, then the index space: an exhausted
-/// `next_id` is reported as exit 6 even though `init` could not have written the file
-/// anyway. The folders are scanned with [`Inventory::scan_tolerant`] because creating
-/// them is what `init` is for, so a project that holds only `migrations/` is brownfield
-/// rather than broken.
+/// Decides every path and byte up front, so each refusal happens while the tree is
+/// untouched. Folders are scanned tolerantly because creating them is `init`'s job.
 fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Result<Plan> {
     if args.import_wrangler.is_some() && loaded.backend() != config::Backend::D1 {
         return Err(Error::with_hint(
@@ -149,8 +120,7 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Res
         ));
     }
 
-    // `--dir` overrides `dir` for this run, and is recorded only in a config `init`
-    // itself writes: an existing `edda.yaml` is never edited (A15).
+    // `--dir` is recorded only in a config `init` itself writes (A15).
     let writes_config = !root.join(config_file).is_file();
     let mut config = loaded.clone();
     if let Some(dir) = args.dir.as_deref() {
@@ -195,29 +165,19 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Res
     })
 }
 
-/// The whole run decided up front: the paths to create, their contents, and the rows the
-/// generated file seeds.
 struct Plan {
-    /// The project root: the folder holding `edda.yaml`, and the only place `init` writes.
     root: PathBuf,
-    /// The config file `--env` selects, relative to the project root.
     config_file: PathBuf,
-    /// The `edda.yaml` to write, `None` when the project already has one (A15).
     yaml: Option<String>,
-    /// The three layout folders, absolute, in the order `init` reports them.
     folders: Vec<PathBuf>,
-    /// The generated migrator file, relative to the project root.
     migrator: PathBuf,
-    /// The bytes of that file.
     sql: String,
     seeds: Vec<SeedRow>,
     wrangler_table: Option<String>,
 }
 
 impl Plan {
-    /// Puts the plan on disk: `edda.yaml`, the folders, then the generated file. Every
-    /// file is staged in [`Staging`] and `rename`d into place, and a failure at any step
-    /// removes everything this run created before the error is returned (Req 38).
+    /// A failure at any step removes everything this run created.
     fn commit(&self) -> Result<Outcome> {
         let staging = Staging::new(&self.root)?;
         let (mut undo, mut created) = (Undo::default(), Vec::new());
@@ -251,7 +211,6 @@ impl Plan {
         Step::Sql.fail_if_requested()
     }
 
-    /// Stages one file and records its path as both created and undone.
     fn publish(
         &self,
         staging: &Staging,
@@ -267,9 +226,8 @@ impl Plan {
     }
 }
 
-/// The folder under the project root that each `init` file is written into before it is
-/// `rename`d onto its real path: a write that dies halfway then leaves a stray file in a
-/// folder nobody reads, never a truncated `edda.yaml` or migrator (Req 38).
+/// Files are staged here, then `rename`d: a write that dies halfway leaves a stray file
+/// nobody reads, never a truncated `edda.yaml` or migrator.
 struct Staging {
     dir: PathBuf,
 }
@@ -286,9 +244,7 @@ impl Staging {
         Ok(Staging { dir })
     }
 
-    /// Writes `bytes` into the staging folder and `rename`s it onto `target`, which is
-    /// never overwritten: a path that exists belongs to the user (A15). The staged name
-    /// is the target's own, and the two files `init` writes can never share one.
+    /// `target` is never overwritten: a path that exists belongs to the user (A15).
     fn publish(&self, target: &Path, bytes: &[u8]) -> Result<()> {
         if target.symlink_metadata().is_ok() {
             return Err(Error::new(
@@ -312,8 +268,7 @@ impl Drop for Staging {
     }
 }
 
-/// Every path one run created, in creation order. Rollback removes them, deepest first,
-/// and never a path that was already there (Req 38: remove only what this run made).
+/// Rollback removes these deepest first, and never a path that was already there.
 #[derive(Default)]
 struct Undo {
     paths: Vec<PathBuf>,
@@ -335,8 +290,7 @@ impl Undo {
     }
 }
 
-/// Creates `path`, recording it and each ancestor this run creates. `create_dir_all`
-/// cannot tell a new folder from an old one, which is what a rollback has to know.
+/// `create_dir_all` cannot tell a new folder from an old one, which rollback must know.
 fn create_dir_tracked(path: &Path, undo: &mut Undo) -> Result<()> {
     let new = std::iter::successors(Some(path.to_path_buf()), |dir| {
         dir.parent().map(Path::to_path_buf)
@@ -352,13 +306,9 @@ fn create_dir_tracked(path: &Path, undo: &mut Undo) -> Result<()> {
     Ok(())
 }
 
-/// One row per migration `init` found, so applying the file it generates marks those
-/// migrations applied instead of running them again (Req 10, 11, 12; A16).
-///
-/// A transition is seeded with both flags set (Req 11): the local files are a state the
-/// database has to catch up with, not a transition in flight. Files still in
-/// `finalization_migrations/` earn no row (Req 12). Sorted by `stored_name`, because the
-/// row order is the order of the generated file and that file is compared byte for byte.
+/// A transition is seeded with both flags set: the local files are a state the database
+/// has to catch up with, not a transition in flight. Finalizations earn no row. Sorted, so
+/// the generated file is byte-for-byte reproducible.
 fn seed_rows(inventory: &Inventory) -> Vec<SeedRow> {
     let mut rows: Vec<SeedRow> = inventory
         .counted_iter()
@@ -371,16 +321,10 @@ fn seed_rows(inventory: &Inventory) -> Vec<SeedRow> {
     rows
 }
 
-/// The migrator file name: `{next_id}_init_migrator.sql`, so `0000_init_migrator.sql`
-/// for a project with no migrations at all (Design 1.d).
 fn migrator_file(index: u16) -> String {
     format!("{}_{MIGRATOR_SUFFIX}", id::format_id(index))
 }
 
-/// The body of the generated migrator: the header line of the T300 grammar, a blank
-/// line, the one migrations-table schema of Tech Note 1 (Req 10, 11), then the seed rows
-/// of a brownfield import — none of which rewrite anything of the user's (A16). With
-/// `wrangler_table`, the rows of `migrations/` come from wrangler's table instead (A29).
 fn migrator_sql(
     index: u16,
     table: &str,
@@ -398,8 +342,6 @@ fn migrator_sql(
     )
 }
 
-/// The name of an `*_init_migrator.sql` already in the migrations folder (Design 1.g),
-/// which is what makes a project brownfield rather than greenfield.
 fn find_migrator(config: &Config, root: &Path) -> Option<String> {
     let entries = std::fs::read_dir(config.migrations_dir(root)).ok()?;
 
@@ -422,7 +364,6 @@ mod tests {
     use crate::config::{CONFIG_FILE, FINALIZATION_FOLDER, MIGRATIONS_FOLDER, TRANSITION_FOLDER};
     use crate::timestamp;
 
-    /// Name of the migrator file of a project with no migrations yet.
     const GREENFIELD_FILE: &str = "0000_init_migrator.sql";
 
     fn init_in(dir: &Path, flag: Option<&str>) -> Vec<String> {
@@ -555,8 +496,7 @@ mod tests {
     #[test]
     fn a_write_that_fails_halfway_leaves_nothing_of_the_run() {
         let project = tempfile::tempdir().expect("temp project");
-        // A folder where the migrator file belongs: `find_migrator` and the scan both
-        // ignore directories, so the run only notices at its very last write.
+        // `find_migrator` and the scan ignore directories, so only the last write notices.
         std::fs::create_dir_all(project.path().join(MIGRATIONS_FOLDER).join(GREENFIELD_FILE))
             .expect("occupy the migrator path");
 

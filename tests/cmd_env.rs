@@ -1,5 +1,3 @@
-//! `--env <ENV>` selects `<ENV>.edda.yaml`; without it every command reads `edda.yaml`.
-
 mod common;
 
 use common::{Project, assert_code, edda, stderr_str, stdout_json};
@@ -10,8 +8,8 @@ const DEFAULT_CONFIG: &str =
 const PROD_CONFIG: &str =
     "edda: 1\ndir: prod\ndatabase: { backend: sqlite, sqlite: { path: ./prod.db } }\n";
 
-/// `edda.yaml` and `prod.edda.yaml` point at different `dir`s, each holding one migration
-/// named after its config, so `list` shows which file was read.
+/// Each config points at a `dir` holding one migration named after it, so `list` shows
+/// which file was read.
 fn two_configs() -> Project {
     let project = Project::with_config(DEFAULT_CONFIG);
     std::fs::write(project.path().join("prod.edda.yaml"), PROD_CONFIG).expect("write prod config");

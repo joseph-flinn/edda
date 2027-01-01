@@ -1,5 +1,3 @@
-//! T702: the D1 HTTP transport against a local stub (no network).
-
 mod d1_stub;
 
 use d1_stub::{ACCOUNT, DATABASE, Stub, TOKEN, UUID, error, ok};

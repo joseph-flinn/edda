@@ -1,11 +1,3 @@
-//! `edda create` — the base migration of Design 3 and its `-f`/`-t` companions
-//! (Req 18, 20, 21, 23, 24; Design 3.c, 3.d, 3.h).
-//!
-//! One invocation resolves the template backend over `edda.yaml` (Design 3.e), checks
-//! everything it can before it touches the disk, and then writes
-//! `{dir}/migrations/{NNNN}_{NAME}.sql` plus, when asked for, the transition and
-//! finalization files that name it as their base.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -20,20 +12,16 @@ use crate::migration::scan::{ALL_FOLDERS, Folder, Inventory};
 use crate::output::{self, Printer};
 use crate::template;
 
-/// The purpose comment of a transition file (Design 3.d).
 const TRANSITION_NOTE: &str = "-- transition: idempotent, safe to re-run";
 
-/// The purpose comment of a finalization file (Design 3.c, 4.f).
 const FINALIZATION_NOTE: &str = "-- finalization: run once after the transition is verified";
 
-/// One file this invocation wrote, relative to the project root.
 #[derive(Debug)]
 struct Created {
     kind: Kind,
     path: PathBuf,
 }
 
-/// `edda create` — one templated migration, its companions, and the alerts they earn.
 pub fn create(args: &CreateArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
@@ -49,7 +37,6 @@ pub fn create(args: &CreateArgs, env: Option<&str>, json: bool) -> Result<()> {
                "created": created.iter().map(|file| file.path.display().to_string()).collect::<Vec<_>>()}),
     );
     if printer.is_json() {
-        // Req 41: stdout holds the JSON object alone, so the advice goes to stderr.
         for reminder in advice {
             printer.log(reminder);
         }
@@ -58,8 +45,6 @@ pub fn create(args: &CreateArgs, env: Option<&str>, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// Resolves the whole invocation, then writes the base migration and the companions it
-/// was asked for, in that order.
 fn run(args: &CreateArgs, cwd: &Path, env: Option<&str>) -> Result<Vec<Created>> {
     ensure_finalization_for_transition(args)?;
 
@@ -81,12 +66,8 @@ fn run(args: &CreateArgs, cwd: &Path, env: Option<&str>) -> Result<Vec<Created>>
     Ok(created)
 }
 
-/// Writes the base migration, then the transition and finalization files of Design 3.c
-/// and 3.d.
-///
-/// Files are written base, transition, finalization, and each index is taken from the
-/// inventory of the moment — so an index is never one this very invocation already used
-/// (A14).
+/// Each index is taken from a fresh inventory, so it is never one this invocation
+/// already used (A14).
 fn write_invocation(
     args: &CreateArgs,
     config: &Config,
@@ -104,8 +85,7 @@ fn write_invocation(
     write_file(config, root, &base, args, sql, None, created)?;
 
     if args.include_transition_migration {
-        // Req 23, Design 3.d: a transition is numbered exactly one above its base, so
-        // the index is derived from the base rather than taken from the next free slot.
+        // A transition is numbered exactly one above its base, not the next free slot.
         let transition = MigrationName {
             index: id::transition_id_for(base.index)?,
             kind: Kind::Transition,
@@ -124,10 +104,8 @@ fn write_invocation(
     }
 
     if args.include_finalization_migration {
-        // Design 4.f reserves the finalization index at creation time, and A14 takes it
-        // from an inventory that already counts the base (and the transition above): a
-        // fresh scan, so `-f` gives base `YYYY` then finalize `YYYY+1`, and `-t -f`
-        // gives `YYYY`, `YYYY+1`, `YYYY+2`.
+        // The finalization index is reserved now, from an inventory that already counts the
+        // base and transition (A14).
         let finalization = MigrationName {
             index: id::allocate(&Inventory::scan(root, config)?)?,
             kind: Kind::Finalization,
@@ -148,7 +126,6 @@ fn write_invocation(
     Ok(())
 }
 
-/// Writes one migration of `kind` to its own folder and records it as created.
 fn write_file(
     config: &Config,
     root: &Path,
@@ -171,16 +148,14 @@ fn write_file(
     Ok(())
 }
 
-/// Removes what this invocation wrote: a create that fails halfway leaves neither a
-/// companion nor its base behind (Req 37, 38). The failure already decided the exit
-/// code, so a file that will not go away cannot change it.
+/// The failure already decided the exit code, so a file that will not go away cannot
+/// change it.
 fn discard(root: &Path, created: &[Created]) {
     for file in created.iter().rev() {
         let _ = std::fs::remove_file(root.join(&file.path));
     }
 }
 
-/// `-t` never stands alone: a transition needs the finalization that ends it (Design 3.d).
 fn ensure_finalization_for_transition(args: &CreateArgs) -> Result<()> {
     if args.include_transition_migration && !args.include_finalization_migration {
         return Err(Error::with_hint(
@@ -193,7 +168,6 @@ fn ensure_finalization_for_transition(args: &CreateArgs) -> Result<()> {
     Ok(())
 }
 
-/// The alert each created file announces itself with (Design 3.c, 3.d).
 fn announcement(file: &Created) -> String {
     let kind = match file.kind {
         Kind::Transition => "created transition migration",
@@ -204,7 +178,6 @@ fn announcement(file: &Created) -> String {
     output::file_line(kind, file.path.display())
 }
 
-/// What a run that wrote a transition owes its author (Design 3.d, 3.h).
 fn reminders(args: &CreateArgs) -> Vec<&'static str> {
     if !args.include_transition_migration {
         return Vec::new();
@@ -220,7 +193,6 @@ fn reminders(args: &CreateArgs) -> Vec<&'static str> {
     lines
 }
 
-/// The folder a kind of migration lives in (Design 1.c).
 fn folder_of(kind: Kind) -> Folder {
     match kind {
         Kind::Transition => Folder::TransitionMigrations,
@@ -229,13 +201,11 @@ fn folder_of(kind: Kind) -> Folder {
     }
 }
 
-/// The file contents: the header block of the T300 grammar, the purpose comment of a
-/// companion inside that same block, then the backend scaffold.
 fn template_text(name: &MigrationName, args: &CreateArgs, sql: &str, note: Option<&str>) -> String {
     let header = template::header(name.index, args.no_transaction);
     match note {
-        // `header` ends in the blank line that closes the comment block, so the comment
-        // is inserted before it and stays part of the block `Header::parse` reads.
+        // `header` ends in the blank line that closes the comment block, so the note goes
+        // before it and stays part of what `Header::parse` reads.
         Some(note) => format!(
             "{}{note}\n\n{sql}",
             header.strip_suffix('\n').unwrap_or(&header)
@@ -244,11 +214,8 @@ fn template_text(name: &MigrationName, args: &CreateArgs, sql: &str, note: Optio
     }
 }
 
-/// `NAME` as the slug of a plain migration.
-///
-/// The name is checked by round-tripping the file it would produce through
-/// [`MigrationName`], so `[a-z0-9_]+` and the reserved `transition`/`finalize` tokens
-/// have exactly one definition (Req 21).
+/// Checked by round-tripping the file name through [`MigrationName`], so the slug
+/// grammar has one definition.
 pub(crate) fn migration_slug(raw: Option<&str>) -> Result<String> {
     let candidate = MigrationName {
         index: 0,
@@ -268,8 +235,6 @@ pub(crate) fn migration_slug(raw: Option<&str>) -> Result<String> {
     ))
 }
 
-/// The three folders of Design 1.c; a missing one means nothing was initialized here
-/// (Req 33, Design 3.i).
 fn ensure_folders(config: &Config, root: &Path) -> Result<()> {
     for folder in ALL_FOLDERS {
         let dir = folder.dir(config, root);
@@ -288,7 +253,6 @@ fn ensure_folders(config: &Config, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The template backend for a configured backend: the same three backends, two types.
 fn template_kind(backend: Backend) -> BackendKind {
     match backend {
         Backend::Sqlite => BackendKind::Sqlite,
@@ -297,8 +261,6 @@ fn template_kind(backend: Backend) -> BackendKind {
     }
 }
 
-/// Writes `contents` to a path that must not exist yet: a created migration is never
-/// replaced (Req 38).
 fn write_new(path: &Path, contents: &str) -> Result<()> {
     if path.exists() {
         return Err(Error::with_hint(
@@ -318,7 +280,6 @@ mod tests {
     use crate::config::{FINALIZATION_FOLDER, MIGRATIONS_FOLDER, TRANSITION_FOLDER};
     use crate::migration::header::Header;
 
-    /// A project `edda init` has laid out: config, the three folders and the migrator.
     fn initialized() -> tempfile::TempDir {
         let project = tempfile::tempdir().expect("temp project");
         let config = Config::default_for_dir(project.path());
@@ -357,7 +318,6 @@ mod tests {
         std::fs::read_to_string(project.join(relative)).expect("read created migration")
     }
 
-    /// The relative path of the one file a run wrote.
     fn sole_file(project: &Path, args: &CreateArgs) -> PathBuf {
         let files = run(args, project, None).expect("create");
         assert_eq!(files.len(), 1, "expected a single created file");
@@ -538,7 +498,7 @@ mod tests {
         .expect("write migration");
 
         let err = run(&args(Some("last_one")), project.path(), None)
-            .expect_err("next_id would pass 9999 (Req 37)");
+            .expect_err("next_id would pass 9999");
 
         assert_eq!(err.code, ErrorCode::E_ID_SPACE_EXHAUSTED);
         assert_eq!(
@@ -550,7 +510,7 @@ mod tests {
     #[test]
     fn an_existing_path_is_never_overwritten() {
         let project = initialized();
-        // A directory the scan ignores, so index 1 is free but the path is taken.
+        // The scan ignores directories, so index 1 is free but the path is taken.
         std::fs::create_dir(
             project
                 .path()
@@ -694,8 +654,6 @@ mod tests {
     #[test]
     fn a_companion_that_cannot_be_written_takes_the_base_with_it() {
         let project = initialized();
-        // The scan ignores directories, so the transition index is free while its path
-        // is taken.
         std::fs::create_dir(
             project
                 .path()
@@ -729,8 +687,8 @@ mod tests {
         let mut args = companion_args("y");
         args.include_transition_migration = true;
 
-        let err = run(&args, project.path(), None)
-            .expect_err("the transition of 9999 has no index (Req 37)");
+        let err =
+            run(&args, project.path(), None).expect_err("the transition of 9999 has no index");
 
         assert_eq!(err.code, ErrorCode::E_ID_SPACE_EXHAUSTED);
         assert_eq!(

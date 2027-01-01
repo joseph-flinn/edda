@@ -1,20 +1,10 @@
-//! Migration file templates — T403 (base), T405 (`no-transaction`).
-//!
-//! A created file is [`header`] followed by [`migration_sql`], so the header keeps the
-//! one grammar [`crate::migration::header`] parses and the SQL body is the only part
-//! that differs between backends.
-
 use crate::db::BackendKind;
 use crate::error::{Error, ErrorCode, Result};
 use crate::migration::header::Directive;
 use crate::timestamp;
 
-/// Separator between the index and the timestamp of a header line (the T300 grammar).
 const HEADER_GAP: &str = "        ";
 
-/// The leading comment block of a created migration: the `-- Migration number:` line,
-/// the `-- edda: no-transaction` directive when asked for, and the blank line that
-/// separates the block from the SQL (Design 3.f, 3.g).
 pub fn header(index: u16, no_transaction: bool) -> String {
     let directive = if no_transaction {
         format!("-- edda: {}\n", Directive::NoTransaction.as_str())
@@ -28,11 +18,7 @@ pub fn header(index: u16, no_transaction: bool) -> String {
     )
 }
 
-/// The SQL body of the migration `name` for `backend`, header excluded.
-///
-/// SQLite and D1, which speaks SQLite's dialect, have templates (Design 3.b, T705);
-/// Postgres is `[future]` (Req 5), so naming it is an `E_BACKEND` refusal raised before
-/// any file exists (A18).
+/// Postgres has no template, so naming it is refused before any file exists (A18).
 pub fn migration_sql(backend: BackendKind, name: &str) -> Result<String> {
     match backend {
         BackendKind::Sqlite => Ok(format!("-- SQLite migration: {name}\n")),
@@ -41,8 +27,6 @@ pub fn migration_sql(backend: BackendKind, name: &str) -> Result<String> {
     }
 }
 
-/// Why [`migration_sql`] refused, in the shape A18 fixes: name the backend, name the
-/// values that do generate files.
 fn not_implemented(backend: BackendKind) -> Error {
     Error::with_hint(
         ErrorCode::E_BACKEND,

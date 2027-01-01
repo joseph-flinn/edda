@@ -1,8 +1,5 @@
-//! `edda apply` transition lifecycle (T407; Design 2.c-2.f, Req 11, 12).
-//!
-//! The fixture is one evolutionary design: `0001_add_users` builds `users` and its
-//! companion `0002_transition_0001_add_users` syncs a row into it. The companion is
-//! guarded by `WHERE NOT EXISTS`, so running it twice is observable but not an error.
+//! `0002_transition_0001_add_users` is guarded by `WHERE NOT EXISTS`, so running it
+//! twice is observable but not an error.
 
 mod common;
 
@@ -19,14 +16,11 @@ const BASE: &str = "0001_add_users.sql";
 const TRANSITION: &str = "0002_transition_0001_add_users.sql";
 const OTHER: &str = "0004_transition_0003_add_posts.sql";
 
-/// Test-only (A24): the env hook that stops `apply` between the two DB steps.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
 mod apply_transitions {
     use super::*;
 
-    /// Criterion 1: a new transition is registered with both flags and then run, so the
-    /// design it belongs to reaches the database (Design 2.e, 2.f).
     #[test]
     fn registers_then_runs() {
         let project = project();
@@ -55,8 +49,6 @@ mod apply_transitions {
         assert_eq!(emails(&project.sqlite_path()), ["synced"]);
     }
 
-    /// Criterion 2: registering and running are two separate DB steps, so a run that
-    /// stops after registering leaves the transition in transition state (Req 11).
     #[test]
     fn state_flag_is_true_between_phases() {
         let project = project();
@@ -85,8 +77,6 @@ mod apply_transitions {
         );
     }
 
-    /// Criterion 3: the next `apply` re-runs the transition whose flag is still set and
-    /// clears it, without registering the transition a second time (Design 2.f).
     #[test]
     fn rerun_completes_a_half_done_transition() {
         let project = project();
@@ -118,7 +108,6 @@ mod apply_transitions {
         assert_eq!(emails(&project.sqlite_path()), ["synced"]);
     }
 
-    /// Criterion 4: a transition that left the transition state is never run again.
     #[test]
     fn does_not_rerun_completed_transition() {
         let project = project();
@@ -137,7 +126,6 @@ mod apply_transitions {
         );
     }
 
-    /// Criterion 5 (Design 2.c then 2.f): transitions run after every pending migration.
     #[test]
     fn transitions_run_after_all_pending_migrations() {
         let project = project();
@@ -160,8 +148,6 @@ mod apply_transitions {
         );
     }
 
-    /// Criterion 6: transitions run in ascending index order, whatever order their files
-    /// were written in.
     #[test]
     fn multiple_transitions_run_in_index_order() {
         let project = project();
@@ -184,8 +170,6 @@ mod apply_transitions {
         );
     }
 
-    /// Criterion 7: a transition row with no local file is drift, which `status` reports;
-    /// `apply` warns, skips it, and leaves its state alone.
     #[test]
     fn missing_local_file_warns_and_skips() {
         let project = project();
@@ -208,7 +192,6 @@ mod apply_transitions {
         assert!(emails(&project.sqlite_path()).is_empty());
     }
 
-    /// Criterion 8 (Req 22): `apply` reads the transition folders and never moves files.
     #[test]
     fn no_files_moved() {
         let project = project();
@@ -223,7 +206,6 @@ mod apply_transitions {
     }
 }
 
-/// An initialized project whose database holds the migrations table and the migrator row.
 fn project() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
@@ -246,7 +228,6 @@ fn project() -> Project {
     project
 }
 
-/// The evolutionary design: the base migration and the transition that belongs to it.
 fn write_design(project: &Project) {
     write_base(project);
     project.write_migration(Folder::TransitionMigrations, TRANSITION, &sync_sql("users"));
@@ -260,7 +241,6 @@ fn create_table(name: &str) -> String {
     format!("CREATE TABLE {name} (id INTEGER PRIMARY KEY, email TEXT);")
 }
 
-/// A transition body that is idempotent, so criterion 3 and 4 can count its effect.
 fn sync_sql(table: &str) -> String {
     format!(
         "INSERT INTO {table} (email) \
@@ -268,8 +248,6 @@ fn sync_sql(table: &str) -> String {
     )
 }
 
-/// `edda apply` with the test-only hook armed for one transition name (A24), which the
-/// plain [`edda`] runner cannot express.
 fn edda_failing_after(project_dir: &Path, transition: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)

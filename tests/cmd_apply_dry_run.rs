@@ -1,10 +1,3 @@
-//! `edda apply --dry-run` (T409; Req 16, 35; Design 2.g): the plan is computed and
-//! printed, nothing is written to the database, and a queued plan still exits 0.
-//!
-//! The fixture is a real `edda init` project whose database already holds the migrator
-//! row — `apply` exits 4 while that table is missing (Req 31), so the migrator is applied
-//! out of band, exactly as `tests/cmd_apply_base.rs` does it.
-
 mod common;
 
 use std::path::Path;
@@ -24,8 +17,6 @@ const TRANSITION: &str = "0002_transition_0001_add_users.sql";
 mod dry_run {
     use super::*;
 
-    /// Criterion 1 (Req 16): with work queued, a dry run changes neither a byte of the
-    /// database nor the contents of the three folders.
     #[test]
     fn writes_nothing() {
         let project = seeded();
@@ -37,8 +28,6 @@ mod dry_run {
         assert_eq!(snapshot(&project), before, "a dry run touched the project");
     }
 
-    /// Criterion 2: the pending migrations are listed in index order, one line each, and
-    /// the run closes with its summary — nothing else reaches stdout.
     #[test]
     fn prints_planned_migrations_in_order() {
         let project = seeded();
@@ -66,7 +55,6 @@ mod dry_run {
         );
     }
 
-    /// Criterion 3 (Design 2.g): only a file carrying `-- edda: no-transaction` says so.
     #[test]
     fn marks_no_transaction_migrations() {
         let project = seeded();
@@ -100,11 +88,6 @@ mod dry_run {
         );
     }
 
-    /// Criterion 4: a pending transition is listed as a transition, in the plan's order.
-    ///
-    /// The task sample names `0003_transition_0001_add_users`, which Req 23 forbids — a
-    /// transition index is one greater than its base — and the folders refuse that file
-    /// before any plan is built, so the same shape is shown with a legal name.
     #[test]
     fn lists_transitions() {
         let project = seeded();
@@ -136,8 +119,6 @@ mod dry_run {
         );
     }
 
-    /// Criterion 5 (Req 35): queued work is not an error for a dry run, and it stays
-    /// queued.
     #[test]
     fn exits_0_with_pending_work() {
         let project = seeded();
@@ -158,7 +139,6 @@ mod dry_run {
         );
     }
 
-    /// Criterion 6: with nothing queued a dry run says so, the way a run does, and exits 0.
     #[test]
     fn empty_plan_says_nothing_to_apply() {
         let project = seeded();
@@ -169,8 +149,6 @@ mod dry_run {
         assert_eq!(stdout(&output), "nothing to apply\n");
     }
 
-    /// Criterion 7 (Req 35): a project whose database has no migrations table is exit 4
-    /// for a dry run too, and it says how to fix it.
     #[test]
     fn missing_migrations_table_exits_4() {
         let project = Project::new();
@@ -185,7 +163,6 @@ mod dry_run {
         assert_eq!(stdout(&output), "", "a dry run printed a plan it has none");
     }
 
-    /// Criterion 8 (Req 35): an unreachable database is exit 9, and it is not created.
     #[test]
     fn unreachable_db_exits_9() {
         let project = Project::with_config(&sqlite_yaml("absent/dev.db"));
@@ -205,8 +182,6 @@ mod dry_run {
         );
     }
 
-    /// Criterion 9 (A7): `--json` prints exactly the dry-run object, with the directive
-    /// carried as `no_transaction`, and nothing human.
     #[test]
     fn json_shape() {
         let project = seeded();
@@ -232,8 +207,7 @@ mod dry_run {
         );
     }
 
-    /// Criterion 10: the plan is read over a read-only connection, so a database no one
-    /// may write still plans — which is what proves no write was attempted.
+    /// A database no one may write still plans, which proves no write was attempted.
     #[test]
     fn does_not_connect_for_writes() {
         let project = seeded();
@@ -259,8 +233,6 @@ mod dry_run {
     }
 }
 
-/// The queue a dry run is judged on: two plain migrations, the second marked
-/// `-- edda: no-transaction`, and the transition that follows `0001_add_users`.
 fn write_queue(project: &Project) {
     project.write_migration(Folder::Migrations, BASE, &table_sql("users"));
     project.write_migration(
@@ -271,7 +243,6 @@ fn write_queue(project: &Project) {
     project.write_migration(Folder::TransitionMigrations, TRANSITION, &sync_sql());
 }
 
-/// An initialized project whose database holds the migrations table and the migrator row.
 fn seeded() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
@@ -293,7 +264,6 @@ fn seeded() -> Project {
     project
 }
 
-/// Everything a dry run could have changed, in one comparable value.
 #[derive(PartialEq, Eq, Debug)]
 struct Snapshot {
     database: Vec<u8>,
@@ -351,7 +321,7 @@ fn set_read_only(path: &Path) {
     std::fs::set_permissions(path, permissions).expect("chmod 444 dev.db");
 }
 
-/// Root ignores the file mode, so the 444 control run proves nothing in that case.
+/// Root ignores the file mode, so the read-only control proves nothing in that case.
 fn running_as_root() -> bool {
     std::fs::read("/proc/self/status")
         .map(|status| String::from_utf8_lossy(&status).contains("Uid:\t0\t"))

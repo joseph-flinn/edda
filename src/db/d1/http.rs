@@ -1,6 +1,3 @@
-//! The Cloudflare D1 REST API as a [`Transport`] (T702): blocking, one HTTPS request
-//! per call, every failure an `E_BACKEND` the user can act on (Req 39).
-
 use super::transport::{QueryResult, Transport};
 use crate::error::{Error, ErrorCode, Result};
 use serde::Deserialize;
@@ -11,10 +8,8 @@ use std::time::Duration;
 /// D1 caps a query at 30 s; the margin covers the round trip.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// How much of a failing request an error quotes.
 const QUOTE_LIMIT: usize = 200;
 
-/// The API token; its `Debug` never shows the value.
 struct Token(String);
 
 impl fmt::Debug for Token {
@@ -23,7 +18,6 @@ impl fmt::Debug for Token {
     }
 }
 
-/// A D1 database addressed by account and UUID, resolved once from its name.
 #[derive(Debug)]
 pub struct HttpTransport {
     agent: ureq::Agent,
@@ -64,8 +58,8 @@ struct StatementResult {
 }
 
 impl HttpTransport {
-    /// Resolve `database_name` in `account_id` to its UUID. The API's `name` filter
-    /// matches substrings (T700 §4), so only an entry with exactly this name counts.
+    /// The API's `name` filter matches substrings (D1 findings §4), so only an exact
+    /// name counts.
     pub fn connect(
         api_base: &str,
         account_id: &str,
@@ -109,7 +103,6 @@ impl HttpTransport {
         format!("Bearer {}", self.token.0)
     }
 
-    /// Turns a response into its `result`, or into the error its status and body mean.
     fn finish(
         &self,
         sent: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,

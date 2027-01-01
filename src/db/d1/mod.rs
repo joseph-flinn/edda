@@ -1,9 +1,5 @@
-//! Cloudflare D1 backend (Req 6, set 8).
-//!
-//! D1 speaks SQLite, but refuses `BEGIN`/`COMMIT` and runs each `/query` request
-//! atomically (T700 §1, §2). A transactional migration and its row are therefore sent
-//! as one request (A25); a `no-transaction` one is sent statement by statement. All of
-//! that lives here, over a [`Transport`], so it is tested without a network.
+//! D1 refuses `BEGIN`/`COMMIT` but runs each `/query` request atomically (D1 findings
+//! §1, §2), so a transactional migration and its row go in one request (A25).
 
 pub mod fake;
 pub mod http;
@@ -17,10 +13,9 @@ use crate::signal::Interrupt;
 use serde_json::{Map, Value};
 pub use transport::{QueryResult, Transport};
 
-/// D1 refuses a longer statement with `SQLITE_TOOBIG` (T700 §6).
+/// D1 refuses a longer statement with `SQLITE_TOOBIG` (D1 findings §6).
 pub const MAX_STATEMENT_BYTES: usize = 100_000;
 
-/// A D1 database reached through `T`.
 #[derive(Debug)]
 pub struct D1Backend<T: Transport> {
     transport: T,
@@ -37,7 +32,6 @@ impl<T: Transport> D1Backend<T> {
         }
     }
 
-    /// Use `name` as the migrations table instead of [`DEFAULT_MIGRATION_TABLE`].
     pub fn with_migrations_table(mut self, name: impl Into<String>) -> Self {
         self.table = name.into();
         self
@@ -104,8 +98,7 @@ impl<T: Transport> D1Backend<T> {
         )
     }
 
-    /// Every statement and the row insert in one request: D1 commits them together or
-    /// not at all (A25). D1 does not say which statement failed (T700 §3).
+    /// D1 does not say which statement of a request failed (D1 findings §3).
     fn run_transactional(
         &self,
         m: &MigrationToRun,
@@ -128,8 +121,6 @@ impl<T: Transport> D1Backend<T> {
         })
     }
 
-    /// One request per statement, then the row: a failure keeps what already ran
-    /// (Req 43), and the error says how much that was.
     fn run_autocommit(
         &self,
         m: &MigrationToRun,
@@ -263,8 +254,8 @@ impl<T: Transport> Backend for D1Backend<T> {
     }
 }
 
-/// Statements as one request body. The terminator goes on its own line so a statement
-/// ending in a `--` comment cannot swallow it.
+/// The terminator goes on its own line so a statement ending in a `--` comment cannot
+/// swallow it.
 fn join(statements: &[Statement]) -> String {
     statements
         .iter()
@@ -272,7 +263,7 @@ fn join(statements: &[Statement]) -> String {
         .collect()
 }
 
-/// D1 returns `BOOLEAN` columns as `0`/`1` (T700 §3).
+/// D1 returns `BOOLEAN` columns as `0`/`1` (D1 findings §3).
 fn flag(row: &Map<String, Value>, column: &str, name: &str) -> Result<bool> {
     match row.get(column).and_then(Value::as_i64) {
         Some(0) => Ok(false),
@@ -292,7 +283,6 @@ fn quote(value: &str) -> String {
     value.replace('\'', "''")
 }
 
-/// The autocommit failure of Req 43, worded as [`super::sqlite::SqliteBackend`] words it.
 fn partial_failure(m: &MigrationToRun, failure: Error, run: u32, total: u32) -> Error {
     if failure.code == ErrorCode::E_INTERRUPTED {
         return failure;

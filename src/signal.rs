@@ -1,10 +1,6 @@
-//! Interrupt handling: Ctrl-C sets a flag, and every long-running path polls it.
-//!
-//! The handler comes from the `ctrlc` crate, which runs our closure on its own
-//! watcher thread, so the flag is a plain [`AtomicBool`] rather than something
-//! `async-signal-safe`. Ctrl-C therefore never kills `edda` directly: it sets the
-//! flag, the next [`Interrupt::check`] raises [`ErrorCode::E_INTERRUPTED`], and
-//! `edda` itself chooses exit 130 (Req 26, Req 40).
+//! `ctrlc` runs the handler on its own thread, so the flag is a plain [`AtomicBool`].
+//! Ctrl-C never kills edda directly: the next [`Interrupt::check`] raises
+//! [`ErrorCode::E_INTERRUPTED`] and edda chooses exit 130.
 
 use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,25 +9,18 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, ErrorCode, Result};
 
-/// Test-only hook (A24): pause before dispatching so a test can send a real SIGINT.
+/// Test-only (A24): pause before dispatching so a test can send a real SIGINT.
 const TEST_BLOCK_MS: &str = "EDDA_TEST_BLOCK_MS";
 
-/// Poll step of the test-only block: short enough to react to Ctrl-C at once.
 const TEST_BLOCK_POLL: Duration = Duration::from_millis(5);
 
-/// A process can only have one Ctrl-C handler, so the one handler and the flag it
-/// sets are installed once and shared by every [`Interrupt::install`] caller.
+/// A process can have only one Ctrl-C handler, so it is installed once and shared.
 static REGISTRATION: OnceLock<std::result::Result<Interrupt, String>> = OnceLock::new();
 
-/// Set once the user has interrupted `edda`.
 #[derive(Clone, Default)]
 pub struct Interrupt(Arc<AtomicBool>);
 
 impl Interrupt {
-    /// Installs the process Ctrl-C handler and returns the checkpoint it sets.
-    ///
-    /// Idempotent: repeated calls share the flag of the first installation, since
-    /// the OS allows one handler per signal.
     pub fn install() -> Result<Self> {
         REGISTRATION
             .get_or_init(|| {
@@ -50,12 +39,10 @@ impl Interrupt {
             })
     }
 
-    /// True once an interrupt has been seen.
     pub fn is_set(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
 
-    /// The checkpoint of Req 40: `Err(E_INTERRUPTED)` once the user interrupted.
     pub fn check(&self) -> Result<()> {
         if self.is_set() {
             Err(Error::new(ErrorCode::E_INTERRUPTED, "interrupted (SIGINT)"))
@@ -64,28 +51,19 @@ impl Interrupt {
         }
     }
 
-    /// A checkpoint wired to nothing but [`Interrupt::trigger`], so the checkpoint
-    /// logic is testable without signals. Integration tests use
-    /// [`block_when_requested`] instead.
     #[cfg(test)]
     pub fn for_testing() -> Self {
         Self::default()
     }
 
-    /// Stands in for a Ctrl-C that a test cannot deliver.
     #[cfg(test)]
     pub fn trigger(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
 }
 
-/// Test-only (A24): with `EDDA_TEST_BLOCK_MS` set, wait that many milliseconds
-/// before dispatching, so an integration test has a deterministic window in which
-/// to send the process a real SIGINT (Req 40). The wait aborts as soon as the
-/// interrupt is set.
-///
-/// Workaround, not behaviour: with the variable unset — the only state outside the
-/// test suite — this returns immediately.
+/// Test-only (A24): with `EDDA_TEST_BLOCK_MS` set, wait that long before dispatching,
+/// aborting as soon as an interrupt arrives. Unset, it returns immediately.
 pub fn block_when_requested(interrupt: &Interrupt) -> Result<()> {
     let Some(raw) = std::env::var_os(TEST_BLOCK_MS) else {
         return Ok(());

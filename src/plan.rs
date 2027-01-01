@@ -1,10 +1,5 @@
-//! The work list `edda apply` runs and `edda status` prints (Req 10, 11, 12, 25;
-//! Design 2.b–2.f, 6.b).
-//!
-//! Ordering and classification are decided here and nowhere else: `apply` executes the
-//! vectors in order and `status` renders them, so neither re-derives anything from the
-//! inventory. Comparison with the database is by name only (A19), so an edited applied
-//! file is never drift.
+//! Ordering and classification are decided here only: `apply` executes the vectors in
+//! order and `status` renders them.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -14,37 +9,27 @@ use crate::error::{Error, ErrorCode, Result};
 use crate::migration::header::Header;
 use crate::migration::scan::{Entry, Folder, Inventory};
 
-/// One local migration the plan will run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Planned {
-    /// The `name` column value: the file name, lowercased (A6).
     pub name: String,
     pub path: PathBuf,
     pub index: u16,
-    /// Logged with `is_transition = TRUE` (Req 11, Design 2.e).
     pub is_transition: bool,
-    /// Carries the `-- edda: no-transaction` directive so `--dry-run` can mark it
-    /// without reading the file again (Req 43, Design 2.g).
+    /// Kept so `--dry-run` can mark the file without reading it again.
     pub no_transaction: bool,
 }
 
-/// Everything `apply` will do, each vector already in execution order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// Pending entries of `migrations/`, ascending by index (Design 2.b, 2.c). A
-    /// finalization file that lives in `migrations/` is an ordinary migration here.
+    /// A finalization file that lives in `migrations/` is an ordinary migration here.
     pub migrations: Vec<Planned>,
-    /// Transitions to log before running, with `in_transition_state = TRUE` (2.e).
     pub register_transitions: Vec<Planned>,
-    /// Transitions to run: the newly registered ones plus applied rows still in a
-    /// transition state (Design 2.f).
+    /// The newly registered transitions plus applied rows still in a transition state.
     pub run_transitions: Vec<Planned>,
-    /// Applied rows with no local file (Design 6.b).
     pub drift: Vec<MigrationRow>,
 }
 
 impl Plan {
-    /// Turns the local inventory and the applied rows into the work list.
     pub fn build(inv: &Inventory, applied: &[MigrationRow]) -> Result<Plan> {
         let local = local_entries(inv)?;
         let applied_names: HashSet<&str> = applied.iter().map(|row| row.name.as_str()).collect();
@@ -65,8 +50,8 @@ impl Plan {
             .iter()
             .filter(|row| row.is_transition && row.in_transition_state)
         {
-            // A transition that has left `transition_migrations/` is not runnable, and
-            // a row with no file at all is reported as drift below (Design 6.b).
+            // A transition that has left `transition_migrations/` is not runnable; a row with no
+            // file at all is drift.
             if let Some(entry) = local
                 .get(row.name.as_str())
                 .filter(|entry| entry.folder == Folder::TransitionMigrations)
@@ -90,8 +75,7 @@ impl Plan {
         })
     }
 
-    /// Nothing is queued to run. Drift is reported on its own (Design 6.b), so it does
-    /// not make a plan non-empty.
+    /// Drift is reported on its own, so it does not make a plan non-empty.
     pub fn is_empty(&self) -> bool {
         self.migrations.is_empty()
             && self.register_transitions.is_empty()
@@ -114,9 +98,8 @@ fn plan_entries<'a>(entries: impl Iterator<Item = &'a Entry>) -> Result<Vec<Plan
 }
 
 fn no_transaction(entry: &Entry) -> Result<bool> {
-    // `Inventory::scan` already read every file (Req 38), so a file unreadable here is
-    // one removed after the scan, or a fixture path: mark it transactional and let the
-    // read failure surface when the migration actually runs.
+    // The scan already read every file, so this one was removed since: mark it
+    // transactional and let the read failure surface when it runs.
     let Ok(sql) = entry.read_sql() else {
         return Ok(false);
     };
@@ -124,8 +107,7 @@ fn no_transaction(entry: &Entry) -> Result<bool> {
     Ok(Header::parse(&sql, &name)?.no_transaction())
 }
 
-/// Every local entry by `stored_name`, failing when two files claim one name (Req 9),
-/// because the name is the row identity and the winner would be arbitrary.
+/// Two files claiming one name is an error: the name is the row identity.
 fn local_entries(inv: &Inventory) -> Result<HashMap<&str, &Entry>> {
     let mut local: HashMap<&str, &Entry> = HashMap::new();
     for entry in inv

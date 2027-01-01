@@ -7,16 +7,12 @@ edition = "2024"
 name = "edda"
 path = "src/main.rs"
 
-# E2E suites (Req 7, 8, 15): their own test targets so they can run apart from the unit
-# tests (`cargo test --test e2e_sqlite`, `cargo test --test e2e_d1`). Postgres is a
-# `[future]` backend (Req 5, A10), so its suite arrives with it (Tech Note 4).
-# SQLite scenarios live in tests/e2e/, so adding one never touches this manifest.
+# Separate targets so each E2E suite can run on its own.
 [[test]]
 name = "e2e_sqlite"
 path = "tests/e2e_sqlite.rs"
 harness = true
 
-# D1 against a local stub of its HTTP API (Tech Note 5), plus one opt-in live test.
 [[test]]
 name = "e2e_d1"
 path = "tests/e2e_d1.rs"
@@ -36,7 +32,3 @@ ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 tempfile = "3"
 assert_cmd = "2"
 predicates = "3"
-
-[lints.cargo]
-# Cargo 1.100 warns on manifest deps no target imports yet; these are used by later tasks.
-unused_dependencies = "allow"

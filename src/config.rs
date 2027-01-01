@@ -1,19 +1,13 @@
-//! `edda.yaml` configuration: loading, defaults, validation.
-//!
-//! [`Config`] mirrors the schema of Tech Note 6 and is the only place a default
-//! for a configurable value is written (Req 19, Design 8).
+//! The only place a default for a configurable value is written.
 
 use crate::error::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
-/// Schema version written to `edda.yaml` and required when it is read.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Name of the config file, looked up in the directory the command runs in.
 pub const CONFIG_FILE: &str = "edda.yaml";
 
-/// The config file `--env` selects: `<env>.edda.yaml`, or [`CONFIG_FILE`] without one.
 pub fn config_file_name(env: Option<&str>) -> String {
     match env {
         Some(env) => format!("{env}.{CONFIG_FILE}"),
@@ -21,7 +15,6 @@ pub fn config_file_name(env: Option<&str>) -> String {
     }
 }
 
-/// Rejects an `--env` value that would not name a file in the project root.
 pub fn check_env_name(env: &str) -> std::result::Result<(), String> {
     let valid = env
         .chars()
@@ -35,36 +28,26 @@ pub fn check_env_name(env: &str) -> std::result::Result<(), String> {
 }
 
 const DEFAULT_DIR: &str = ".";
-/// The default migrations table (Req 19). The one place its name is spelled: backends
-/// take it from here rather than repeating a copy that can drift.
 pub const DEFAULT_MIGRATION_TABLE: &str = "edda_migrations";
 const DEFAULT_SQLITE_PATH: &str = "./dev.db";
 const DEFAULT_POSTGRES_URL_ENV: &str = "EDDA_DATABASE_URL";
-/// The env var holding the D1 API token when `database.d1.api_token_env` is absent (A27).
 pub const DEFAULT_D1_TOKEN_ENV: &str = "CLOUDFLARE_API_TOKEN";
-/// The Cloudflare REST API that D1 requests go to.
 pub const DEFAULT_D1_API_BASE: &str = "https://api.cloudflare.com/client/v4";
-/// Wrangler's default `migrations_table`, which `init --import-wrangler` reads (A29).
 pub const DEFAULT_WRANGLER_TABLE: &str = "d1_migrations";
-/// Test-only (A24): replaces [`DEFAULT_D1_API_BASE`] so the E2E suite can serve a mocked
-/// D1 from localhost (Tech Note 5). Unset, D1 requests go to Cloudflare.
+/// Test-only (A24): lets the E2E suite serve a mocked D1 from localhost.
 pub const D1_API_BASE_TEST_ENV: &str = "EDDA_TEST_D1_API_BASE";
 
-/// Folders below `dir` that hold each migration type (Design 1.c, A2).
 pub const MIGRATIONS_FOLDER: &str = "migrations";
 pub const TRANSITION_FOLDER: &str = "transition_migrations";
 pub const FINALIZATION_FOLDER: &str = "finalization_migrations";
 
-/// What `Config::write_default` did with an `edda.yaml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteOutcome {
-    /// The file was written.
     Created,
     /// A valid file was already there, so it was left byte for byte (A15).
     LeftUnchanged,
 }
 
-/// Database backend named by `database.backend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
@@ -75,7 +58,6 @@ pub enum Backend {
 }
 
 impl Backend {
-    /// The name of this backend in `edda.yaml`, on `-d` and in error messages.
     pub fn name(self) -> &'static str {
         match self {
             Backend::Sqlite => "sqlite",
@@ -85,12 +67,9 @@ impl Backend {
     }
 }
 
-/// Everything `edda.yaml` can configure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
-    /// Schema version of this file; must be [`SCHEMA_VERSION`].
     pub edda: u32,
-    /// Directory holding the migration folders, relative to the project root.
     #[serde(default = "default_dir")]
     pub dir: String,
     #[serde(default = "default_migration_table")]
@@ -99,12 +78,9 @@ pub struct Config {
     pub database: Database,
 }
 
-/// `database` section: the selected backend plus one block per backend.
-///
-/// Invariant: the defaults serde applies to absent keys are *unset* values, not
-/// the values `edda` runs with. Absent keys are left empty so value validation
-/// can reject them instead of silently filling in a path or an env var name; the
-/// values a new project gets come from [`Config::default_for_dir`].
+/// Invariant: serde's defaults for absent keys are *unset* values, so validation can
+/// reject them instead of silently filling in a path or an env var name. The values a
+/// new project gets come from [`Config::default_for_dir`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Database {
     #[serde(default)]
@@ -126,7 +102,6 @@ pub struct Sqlite {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Postgres {
-    /// Name of the environment variable that holds the connection URL.
     #[serde(default)]
     pub url_env: String,
 }
@@ -137,12 +112,11 @@ pub struct D1 {
     pub account_id: String,
     #[serde(default)]
     pub database_name: String,
-    /// Name of the env var holding the API token; empty means [`DEFAULT_D1_TOKEN_ENV`].
+    /// Empty means [`DEFAULT_D1_TOKEN_ENV`].
     #[serde(default)]
     pub api_token_env: String,
 }
 
-/// The D1 database a command talks to, and where its token is read from (A26, A27).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct D1Target {
     pub account_id: String,
@@ -160,21 +134,12 @@ fn default_migration_table() -> String {
 }
 
 impl Config {
-    /// Reads `edda.yaml` from `path`, applying the defaults of absent optional keys.
-    ///
-    /// A missing, unreadable or unparseable file, a file whose `edda` version is
-    /// not [`SCHEMA_VERSION`], and a file holding an invalid value are all
-    /// `E_CONFIG` errors (Req 30, Design 8.d, A20).
     pub fn load(path: &Path) -> Result<Config> {
         let config = Self::read_and_parse(path)?;
         config.check_schema_version()?;
         config.validate()
     }
 
-    /// Rejects values `edda` cannot act on and returns the config unchanged.
-    ///
-    /// Every error is `E_CONFIG` naming the key path to fix, so commands report it
-    /// before any initialization or backend check (Req 30, A20).
     pub fn validate(self) -> Result<Config> {
         self.check_dir()?;
         self.check_migration_table()?;
@@ -182,10 +147,6 @@ impl Config {
         Ok(self)
     }
 
-    /// The configuration `edda init` writes for the project in `project_dir`.
-    ///
-    /// Every stored path is relative to the project root and resolved at use time
-    /// (A5), so nothing here depends on where `project_dir` is.
     pub fn default_for_dir(_project_dir: &Path) -> Config {
         Config {
             edda: SCHEMA_VERSION,
@@ -208,12 +169,8 @@ impl Config {
         }
     }
 
-    /// Writes [`Config::default_for_dir`] to `path`, never overwriting (A15).
-    ///
-    /// The project directory is the folder holding `edda.yaml` (A5). An existing
-    /// file that parses and validates is left untouched; an existing file that
-    /// does not is an `E_CONFIG` error and is still left untouched, because
-    /// `edda` never repairs a config the user may have been editing.
+    /// An existing file that does not validate is an error and still left untouched: edda
+    /// never repairs a config the user may have been editing (A15).
     pub fn write_default(path: &Path) -> Result<WriteOutcome> {
         if path.exists() {
             Config::load(path)?;
@@ -226,12 +183,8 @@ impl Config {
         Ok(WriteOutcome::Created)
     }
 
-    /// This config as `edda.yaml` text: schema key order, two-space indent and
-    /// one trailing newline.
-    ///
-    /// Written directly rather than with `serde_yaml_ng::to_string`, whose
-    /// emitter writes `account_id: ''` where Tech Note 6 documents the
-    /// double-quoted form.
+    /// Written by hand because `serde_yaml_ng` emits `account_id: ''` where the documented
+    /// form is double-quoted.
     pub fn to_yaml_string(&self) -> String {
         let db = &self.database;
 
@@ -265,22 +218,18 @@ database:
         )
     }
 
-    /// Folder holding plain migrations, relative to the project root.
     pub fn migrations_dir(&self, root: &Path) -> PathBuf {
         self.folder_in_dir(root, MIGRATIONS_FOLDER)
     }
 
-    /// Folder holding transition migrations, relative to the project root.
     pub fn transition_dir(&self, root: &Path) -> PathBuf {
         self.folder_in_dir(root, TRANSITION_FOLDER)
     }
 
-    /// Folder holding finalization migrations, relative to the project root.
     pub fn finalization_dir(&self, root: &Path) -> PathBuf {
         self.folder_in_dir(root, FINALIZATION_FOLDER)
     }
 
-    /// Name of the table that records applied migrations.
     pub fn table_name(&self) -> &str {
         &self.migration_table
     }
@@ -289,13 +238,10 @@ database:
         self.database.backend
     }
 
-    /// The configured SQLite file, resolved against the project root (A5). The one
-    /// place that turns `database.sqlite.path` into a path, so commands cannot drift.
     pub fn database_path(&self, root: &Path) -> std::path::PathBuf {
         root.join(&self.database.sqlite.path)
     }
 
-    /// The configured D1 database (A26) and the env var its token comes from (A27).
     pub fn d1_target(&self) -> D1Target {
         let d1 = &self.database.d1;
         let token_env = if d1.api_token_env.is_empty() {
@@ -315,11 +261,8 @@ database:
         }
     }
 
-    /// This config as a command with `-d <backend>` sees it (Design 3.e).
-    ///
-    /// No validation of the swapped-in value: the file was validated as itself, and
-    /// a `-d` value the project has no block for still has to reach the supported
-    /// backend check, which decides 9 before anything reads a connection string (A18).
+    /// The swapped-in value is not validated: a `-d` value the project has no block for
+    /// must still reach the supported-backend check, which decides 9 (A18).
     pub fn with_backend_override(&self, backend: Option<Backend>) -> Config {
         let mut overridden = self.clone();
         if let Some(backend) = backend {
@@ -333,8 +276,8 @@ database:
         let document: serde_yaml_ng::Value =
             serde_yaml_ng::from_str(&text).map_err(|source| parse_error(path, source))?;
 
-        // Read `database.backend` as a raw scalar first: serde rejects an unknown
-        // variant without naming the key, and the key path is part of the contract.
+        // serde rejects an unknown variant without naming the key, and the key path is part
+        // of the contract.
         let raw_backend = raw_backend_value(&document);
         serde_yaml_ng::from_value(document).map_err(|source| match raw_backend {
             Some(ref raw) if parse_backend(raw).is_none() => backend_error(raw, source),
@@ -346,8 +289,7 @@ database:
         Self::check_dir_value(&self.dir)
     }
 
-    /// The Req 30 rules for a `dir` value, shared by `edda.yaml` validation and
-    /// `edda init --dir`, which supplies one before any config exists.
+    /// Shared with `edda init --dir`, which supplies a value before any config exists.
     pub fn check_dir_value(dir: &str) -> Result<()> {
         const FIX: &str = "a directory inside the project root, e.g. `.`";
         let path = Path::new(dir);
@@ -435,20 +377,15 @@ database:
         ))
     }
 
-    /// `root`/`dir`/`folder`, with any `.` components collapsed out of the path.
     fn folder_in_dir(&self, root: &Path, folder: &str) -> PathBuf {
         root.join(&self.dir).join(folder).components().collect()
     }
 }
 
-/// What one command needs before its own behaviour runs (Design 5.c, 6.c, 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandReqs {
-    /// Whether `edda.yaml` must be there, readable and valid (Req 30).
     pub needs_config: bool,
-    /// Whether a database connection is needed (Req 33).
     pub needs_db: bool,
-    /// Whether the migrations table must already exist (Req 35).
     pub needs_migrations_table: bool,
 }
 
@@ -462,9 +399,7 @@ impl CommandReqs {
     }
 }
 
-/// A command with a row in the requirement table. `Help` stands for the
-/// `--help`/`-h` output clap renders, which is a command in the table but not in
-/// the parser.
+/// `Help` is clap's `--help` output: a row in the table but not in the parser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandId {
     Version,
@@ -477,8 +412,7 @@ pub enum CommandId {
     Status,
 }
 
-/// The requirement table: every command's needs, in one place, so no command can
-/// have its own idea of the check order (A8).
+/// Every command's needs in one place, so no command has its own check order (A8).
 pub fn reqs_for(command: CommandId) -> CommandReqs {
     match command {
         CommandId::Version | CommandId::Help => CommandReqs::new(false, false, false),
@@ -491,27 +425,14 @@ pub fn reqs_for(command: CommandId) -> CommandReqs {
     }
 }
 
-/// The project a command runs against: the validated config and the project root,
-/// the folder holding `edda.yaml`, that every relative path resolves to (A5).
 pub struct Context {
     pub config: Config,
     pub root: PathBuf,
 }
 
 impl Context {
-    /// Applies the requirement table of [`reqs_for`] in the order A8 fixes: usage
-    /// (2) is decided by clap before this is reached, config (3) is decided here,
-    /// and what remains (initialization, backend, the database) belongs to the
-    /// command itself.
-    ///
-    /// A command whose row says `needs_config: false` never reads the file, so a
-    /// missing or broken `edda.yaml` cannot reach it (Req 29, Design 9.c); it gets
-    /// [`Config::default_for_dir`], because running with no configuration means the
-    /// defaults of Design 3.b. `init` does need the file, but it is the command that
-    /// creates it, so only an existing one can fail it (Req 31); a broken file is an
-    /// error `init` never repairs (A15).
-    ///
-    /// `env` selects `<env>.edda.yaml` in place of `edda.yaml` (see [`config_file_name`]).
+    /// Decides config (3) in the A8 order; what follows belongs to the command. A command
+    /// that needs no config never reads the file, so a broken `edda.yaml` cannot reach it.
     pub fn for_command(
         command: CommandId,
         cwd: &Path,
@@ -523,12 +444,10 @@ impl Context {
 
         let path = cwd.join(config_file_name(env));
         if !path.is_file() && command == CommandId::Init {
-            // `init` is the command that creates the file, so its absence is not
-            // the error of the command whose job is to write it (Req 31).
+            // `init` creates the file, so its absence is not `init`'s error.
             return Ok((Config::default_for_dir(cwd), cwd.to_path_buf()));
         }
 
-        // Absent, unreadable, unparseable or invalid: all `E_CONFIG` (Req 30).
         Ok((Config::load(&path)?, cwd.to_path_buf()))
     }
 }
@@ -556,8 +475,6 @@ fn read_error(path: &Path, source: std::io::Error) -> Error {
     .with_source(source)
 }
 
-/// The `database.backend` scalar exactly as written, so an unknown value can be
-/// reported even though serde only knows the three variants.
 fn raw_backend_value(document: &serde_yaml_ng::Value) -> Option<String> {
     let raw = document.get("database")?.get("backend")?;
     Some(match raw.as_str() {
@@ -575,25 +492,22 @@ fn parse_backend(name: &str) -> Option<Backend> {
     }
 }
 
-/// A value written plain would not read back as itself, so it gets double quotes.
 const YAML_INDICATORS: &[char] = &[
     '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`',
 ];
 
-/// `value` as a YAML scalar: plain whenever YAML reads exactly `value` back,
-/// double-quoted otherwise, so an empty `account_id` cannot read back as null.
+/// Double-quoted unless YAML reads `value` back exactly, so an empty `account_id`
+/// cannot read back as null.
 fn yaml_scalar(value: &str) -> String {
     if reads_back_as_is(value) {
         value.to_owned()
     } else {
-        // JSON escapes `"`, `\` and control characters the way YAML's
-        // double-quoted style does, so its output is a valid quoted scalar.
+        // JSON escapes match YAML's double-quoted style.
         serde_json::to_string(value).expect("a str always serializes as a scalar")
     }
 }
 
-/// Whether a document holding only `value` is that value as a YAML string, which
-/// is what keeps `true` or `123` from being written plain into a string field.
+/// Keeps `true` or `123` from being written plain into a string field.
 fn reads_back_as_is(value: &str) -> bool {
     !value.is_empty()
         && value == value.trim()
@@ -605,8 +519,7 @@ fn reads_back_as_is(value: &str) -> bool {
             .is_ok_and(|read| read == serde_yaml_ng::Value::String(value.to_owned()))
 }
 
-/// Whether `name` matches the T101 identifier pattern `[A-Za-z_][A-Za-z0-9_]*`, which
-/// is what lets a table name be embedded in SQL unquoted.
+/// Only names matching this may be embedded in SQL unquoted.
 pub fn is_table_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -738,7 +651,6 @@ database:
 
     #[test]
     fn backend_accepts_all_three_names() {
-        // Each name is paired with the settings validation requires of that backend.
         for (backend, settings) in [
             (Backend::Sqlite, "sqlite: { path: ./dev.db }"),
             (
@@ -817,8 +729,7 @@ database:
         );
     }
 
-    /// The table of criteria 1-10: `(yaml, key path the error must name)`, where a
-    /// `None` key path is a control case that has to load `Ok`.
+    /// `(yaml, key path the error must name)`; `None` is a control case that loads.
     fn cases() -> Vec<(String, Option<&'static str>)> {
         let sqlite = "database: { backend: sqlite, sqlite: { path: ./dev.db } }";
 
@@ -951,7 +862,6 @@ database:
         assert_eq!(loaded.clone().validate().unwrap(), loaded);
     }
 
-    /// The `edda.yaml` `edda init` writes, exactly (Design 1.e, Tech Note 6).
     const DEFAULT_YAML: &str = "\
 edda: 1
 dir: .
@@ -1071,8 +981,7 @@ database:
 
     #[test]
     fn backend_override_needs_no_block_of_the_backend_it_names() {
-        // A18: `-d postgres` has to reach the supported-backend check even in a
-        // project with no `postgres` block, so the override cannot fail on its own.
+        // A18: the override cannot fail on its own, even with no `postgres` block.
         let dir = tempfile::tempdir().unwrap();
         let config = Config::load(&write_config(
             dir.path(),
@@ -1182,7 +1091,6 @@ database:
 
     #[test]
     fn for_command_checks_an_existing_file_even_for_init() {
-        // A15: `init` never repairs a config it did not write.
         let dir = tempfile::tempdir().unwrap();
         write_config(dir.path(), "edda: 2\n");
 

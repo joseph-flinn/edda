@@ -1,11 +1,3 @@
-//! `edda finalize ID` — the six branches of Design 4, one per test (T410;
-//! Req 12, 22, 37, 38, 42; A12, A14).
-//!
-//! Every project is a real project root: an `edda.yaml` and the three folders of
-//! Design 1.c. Fixture `F` is `0001_add_users.sql` plus the transition and finalization
-//! file of that base index. `finalize` never reads a database, so no test seeds one
-//! except the last, which hands the moved files to `apply`.
-
 mod common;
 
 use std::fs;
@@ -16,7 +8,6 @@ use assert_cmd::Command;
 use common::{Folder, Project, assert_code, edda, stderr_str, stdout_json};
 use rusqlite::Connection;
 
-/// Test-only hook (A24): `finalize` stops after the named move so the undo is reachable.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
 const MIGRATIONS: &str = "migrations";
@@ -27,11 +18,9 @@ const BASE: &str = "0001_add_users.sql";
 const TRANSITION: &str = "0002_transition_0001_add_users.sql";
 const FINALIZATION: &str = "0003_finalize_0001_add_users.sql";
 
-/// The other base index of criterion 6, which `finalize 1` must leave alone.
 const OTHER_TRANSITION: &str = "0006_transition_0005_other.sql";
 const OTHER_FINALIZATION: &str = "0007_finalize_0005_other.sql";
 
-/// A project root that is configured but holds no migrations at all.
 fn project() -> Project {
     let project = Project::with_config(CONFIG);
     for folder in [MIGRATIONS, TRANSITIONS, FINALIZATIONS] {
@@ -50,8 +39,7 @@ database:
   sqlite: { path: dev.db }
 ";
 
-/// The same project, configured against a database that cannot be opened because its
-/// folder does not exist: any connection attempt fails with exit 9.
+/// Any connection attempt fails with exit 9, because the database folder is missing.
 fn project_without_an_openable_database() -> Project {
     let project = Project::with_config(&CONFIG.replace(
         "sqlite: { path: dev.db }",
@@ -64,7 +52,6 @@ fn project_without_an_openable_database() -> Project {
     project
 }
 
-/// Fixture `F`: the base migration and both companions of base index 1.
 fn fixture() -> Project {
     let project = project();
     write_base(&project);
@@ -93,7 +80,6 @@ fn write_finalization(project: &Project) {
     );
 }
 
-/// Valid SQLite, so a moved file can be handed to `apply` afterwards.
 fn migration_sql(table: &str) -> String {
     format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY);\n")
 }
@@ -111,8 +97,6 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Every file under `root` as `<digest> <path>`, sorted: two equal snapshots are the same
-/// tree holding the same bytes.
 fn snapshot(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -148,7 +132,6 @@ fn digest(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// The staging folders of runs that never got to clean up after themselves.
 fn staging_dirs(root: &Path) -> Vec<String> {
     fs::read_dir(root)
         .expect("read project root")
@@ -163,7 +146,6 @@ fn staging_dirs(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `edda finalize <id>` with `FAIL_AFTER` set, which [`edda`] cannot express.
 fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_edda"))
         .current_dir(project_dir)
@@ -176,8 +158,6 @@ fn edda_failing_after(project_dir: &Path, step: &str) -> Output {
 mod finalize {
     use super::*;
 
-    /// Criterion 1: both files move, only the finalization file is renamed, and the
-    /// index it takes is `next_id` over `migrations` and `transition_migrations` (A14).
     #[test]
     fn both_files_exist_exits_0() {
         let project = fixture();
@@ -195,8 +175,8 @@ mod finalize {
                 TRANSITION.to_string(),
                 "0003_finalize_0001_add_users.sql".to_string(),
             ],
-            "the transition keeps its name (Design 4.e) and the finalization takes \
-             next_id 3 (Design 4.f, A14)"
+            "the transition keeps its name and the finalization takes \
+             next_id 3"
         );
         assert_eq!(
             read(&project, MIGRATIONS, TRANSITION),
@@ -221,8 +201,6 @@ mod finalize {
         assert!(staging_dirs(project.path()).is_empty());
     }
 
-    /// Criterion 2: a transition with no finalization is exit 1, naming the file the user
-    /// has to write, and nothing moves (Design 4.c, Req 42).
     #[test]
     fn transition_without_finalization_exits_1() {
         let project = project();
@@ -251,7 +229,6 @@ mod finalize {
         assert!(staging_dirs(project.path()).is_empty());
     }
 
-    /// Criterion 3: an index with neither file is a successful no-op (Design 4.d).
     #[test]
     fn neither_exists_exits_0() {
         let project = fixture();
@@ -268,8 +245,6 @@ mod finalize {
         assert_eq!(snapshot(project.path()), before, "the project changed");
     }
 
-    /// Criterion 4: Design 4.f does not require a transition, so a lone finalization
-    /// file moves and is renamed (A14).
     #[test]
     fn finalization_only_is_moved() {
         let project = project();
@@ -300,7 +275,6 @@ mod finalize {
         );
     }
 
-    /// Criterion 5: an exhausted index space is exit 6 and moves nothing (Req 37).
     #[test]
     fn id_exhausted_moves_nothing() {
         let project = fixture();
@@ -321,7 +295,6 @@ mod finalize {
         assert!(staging_dirs(project.path()).is_empty());
     }
 
-    /// Criterion 6: only the files of `ID` are touched (Req 22).
     #[test]
     fn moves_only_the_matching_id() {
         let project = fixture();
@@ -355,8 +328,8 @@ mod finalize {
             [
                 BASE.to_string(),
                 TRANSITION.to_string(),
-                // next_id over {0001, 0002, 0006} is 7; the 0005 file that shares the
-                // index is still in `finalization_migrations/` and so is not counted.
+                // next_id over {0001, 0002, 0006} is 7; the 0005 file is still in
+                // `finalization_migrations/` and so is not counted.
                 "0007_finalize_0001_add_users.sql".to_string(),
             ]
         );
@@ -366,7 +339,6 @@ mod finalize {
         );
     }
 
-    /// Criterion 7: with both files gone the same run is a no-op, not an error.
     #[test]
     fn second_finalize_of_same_id_reports_nothing() {
         let project = fixture();
@@ -385,8 +357,6 @@ mod finalize {
         assert!(list.finalization_migrations.is_empty());
     }
 
-    /// Criterion 8: a move that fails halfway leaves both originals in place with their
-    /// own bytes (Req 38).
     #[test]
     fn move_failure_leaves_originals_in_place() {
         let project = fixture();
@@ -413,8 +383,6 @@ mod finalize {
         );
     }
 
-    /// Criterion 9: the configured database is never opened, so an unreachable one cannot
-    /// fail the run (Req 12; Design 4).
     #[test]
     fn never_touches_the_database() {
         let project = project_without_an_openable_database();
@@ -437,8 +405,6 @@ mod finalize {
         );
     }
 
-    /// Criterion 10: a moved transition and a moved finalization are ordinary migrations
-    /// of `migrations/`, and the folders still scan (Req 25).
     #[test]
     fn moved_files_parse_and_are_apply_ready() {
         let project = fixture();
@@ -469,8 +435,6 @@ mod finalize {
         );
     }
 
-    /// The migrations table of `edda init`, without the file: `apply` exits 4 without it,
-    /// so criterion 10 needs a database to point at.
     fn seed_migrations_table(project: &Project) {
         let connection = Connection::open(project.sqlite_path()).expect("open the test database");
         connection

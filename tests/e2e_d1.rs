@@ -1,9 +1,5 @@
-//! End-to-end suite for the D1 backend (T706; Req 6, 7, 15; Tech Note 5).
-//!
-//! The real binary runs against a local HTTP stub of the D1 API whose database is a
-//! `FakeTransport`, so a whole lifecycle runs with no network. One live test reaches a
-//! real, throwaway D1 database; `cargo test` skips it, and its attribute says how to run
-//! it by hand.
+//! The real binary against a local stub of the D1 API, so no test needs a network except
+//! the live one, which `cargo test` skips.
 
 mod d1_stub;
 
@@ -61,7 +57,6 @@ impl Project {
         command.output().expect("edda starts")
     }
 
-    /// `edda <args>`, which must exit `code`; returns stdout.
     fn expect(&self, args: &[&str], code: i32) -> String {
         let output = self.run(args);
         assert_eq!(
@@ -128,7 +123,6 @@ fn d1_full_lifecycle_against_a_mocked_api() {
         Some(TOKEN),
     );
 
-    // 1. `init` writes files and never connects (A16, A28).
     project.expect(&["init"], 0);
     assert!(
         stub.requests().is_empty(),
@@ -136,7 +130,7 @@ fn d1_full_lifecycle_against_a_mocked_api() {
         stub.requests()
     );
 
-    // 2. apply `/migrations/0000_init_migrator.sql` the way `wrangler d1 execute` would.
+    // Deploy the migrator the way `wrangler d1 execute` would: edda never applies it itself.
     fake.query(&project.read(&format!("migrations/{MIGRATOR}")))
         .expect("the migrator runs on D1");
     assert_eq!(
@@ -145,7 +139,6 @@ fn d1_full_lifecycle_against_a_mocked_api() {
     );
     assert_eq!(rows(&fake), vec![row(MIGRATOR, false, false)]);
 
-    // 3. `create` with the config's backend writes D1 templates.
     project.expect(&["create", "add_users", "-f", "-t"], 0);
     assert!(
         project
@@ -165,7 +158,6 @@ fn d1_full_lifecycle_against_a_mocked_api() {
         "ALTER TABLE users ADD COLUMN verified BOOLEAN DEFAULT FALSE NOT NULL;",
     );
 
-    // 4. a dry run plans, and sends no write.
     let before = fake.requests().len();
     project.expect(&["apply", "--dry-run"], 0);
     for request in &fake.requests()[before..] {
@@ -175,12 +167,10 @@ fn d1_full_lifecycle_against_a_mocked_api() {
         );
     }
 
-    // 5. `status` sees the queue; `--fail-on-pending` turns it into exit 5.
     let status: Value = serde_json::from_str(&project.expect(&["--json", "status"], 0)).unwrap();
     assert_eq!(status["migrations"][0]["name"], BASE, "{status}");
     project.expect(&["status", "--fail-on-pending"], 5);
 
-    // 6. `apply` runs the base, registers and runs the transition.
     assert_eq!(
         project.expect(&["apply"], 0),
         format!(
@@ -201,7 +191,6 @@ fn d1_full_lifecycle_against_a_mocked_api() {
     });
     assert_eq!(synced, 1, "the transition ran once");
 
-    // 7. `finalize` moves the finalization into migrations/, `apply` runs it.
     project.expect(&["finalize", "1"], 0);
     assert_eq!(
         project.expect(&["apply"], 0),
@@ -213,7 +202,6 @@ fn d1_full_lifecycle_against_a_mocked_api() {
     );
     assert_eq!(rows(&fake).len(), 4);
 
-    // 8. nothing left, no drift.
     project.expect(&["status", "--fail-on-pending"], 0);
     for request in fake.requests() {
         assert!(
@@ -332,8 +320,7 @@ fn postgres_still_unsupported() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported"));
 }
 
-/// Against a real D1 database; every table it makes carries the process id and is
-/// dropped at the end.
+/// Every table it makes carries the process id and is dropped at the end.
 #[test]
 #[ignore = "reaches Cloudflare: EDDA_D1_LIVE=1 EDDA_D1_ACCOUNT_ID=.. EDDA_D1_DATABASE=.. CLOUDFLARE_API_TOKEN=.. cargo test --test e2e_d1 -- --include-ignored live"]
 fn live_lifecycle_against_a_throwaway_database() {
@@ -387,9 +374,8 @@ fn live_lifecycle_against_a_throwaway_database() {
     );
 }
 
-/// `blog-drip-dev` as T700 §9 found it: the 2023 prototype's `edda_migrations` (an extra
+/// `blog-drip-dev` as the D1 findings (§9) found it: the 2023 prototype's table (extra
 /// `id` column, `name` only `UNIQUE`) holding its two files, names stored with `.sql`.
-/// The files are the prototype's own, wrangler-style headers included.
 #[test]
 fn blog_drip_prototype_database_is_up_to_date() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blog-drip/migrations");

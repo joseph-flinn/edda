@@ -1,10 +1,5 @@
-//! `edda finalize` — the two files of one base index move from the transition and
-//! finalization folders into `migrations/` (Design 4; Req 12, 22, 37, 38, 42; A12, A14).
-//!
-//! The command is filesystem-only and never opens a connection: a finalize migration
-//! earns its row from the `apply` that runs it (Req 10, 12). Only the files of the given
-//! base index are touched, and a run that cannot finish both moves leaves both files
-//! exactly where they started (Req 22, 38).
+//! Filesystem only: a finalize migration earns its row from the `apply` that runs it. A
+//! run that cannot finish both moves leaves both files where they started.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,11 +14,10 @@ use crate::migration::name::{Kind, MigrationName};
 use crate::migration::scan::{Entry, Folder, Inventory};
 use crate::output::{self, Printer};
 
-/// Test-only (A24): the move after which `finalize` stops, so the undo of Req 38 is
-/// reachable without an unwritable disk. Unset or unmatched, `finalize` behaves normally.
+/// Test-only (A24): the move after which `finalize` stops, so the undo is reachable
+/// without an unwritable disk.
 const FAIL_AFTER: &str = "EDDA_TEST_FAIL_AFTER";
 
-/// The write steps of one run, each named as [`FAIL_AFTER`] names it.
 #[derive(Clone, Copy)]
 enum Step {
     FirstMove,
@@ -38,7 +32,6 @@ impl Step {
         }
     }
 
-    /// Fails once `self` is on disk, when `EDDA_TEST_FAIL_AFTER` names this step (A24).
     fn fail_if_requested(self) -> Result<()> {
         if std::env::var(FAIL_AFTER).is_ok_and(|step| step == self.name()) {
             return Err(Error::new(
@@ -54,13 +47,10 @@ impl Step {
     }
 }
 
-/// What one `finalize` run did.
 struct Outcome {
     base: u16,
-    /// Where each moved file landed, relative to the project root.
     moved: Vec<PathBuf>,
-    /// Set when only the finalization file was there: Design 4.a found no transition to
-    /// move with it, which Design 4.f does not require.
+    /// Only the finalization file was there; no transition is required to move with it.
     transition_missing: bool,
 }
 
@@ -73,8 +63,6 @@ impl Outcome {
         }
     }
 
-    /// What the run reports: one [`output::file_line`] per moved file (Design 4.e, 4.f),
-    /// or the one line saying there was nothing to do.
     fn lines(&self) -> Vec<String> {
         if self.moved.is_empty() {
             return vec![format!("nothing to finalize for {}", self.base)];
@@ -86,7 +74,6 @@ impl Outcome {
             .collect()
     }
 
-    /// What a run with nothing to undo but a finalization file owes its author.
     fn note(&self) -> Option<String> {
         self.transition_missing.then(|| {
             format!(
@@ -97,7 +84,6 @@ impl Outcome {
     }
 }
 
-/// `edda finalize` — moves the transition and finalization migration of `ID` (A12).
 pub fn finalize(args: &FinalizeArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
@@ -116,17 +102,15 @@ pub fn finalize(args: &FinalizeArgs, env: Option<&str>, json: bool) -> Result<()
                "base": base,
                "finalized": outcome.moved.iter().map(|path| path.display().to_string()).collect::<Vec<_>>()}),
     );
-    if printer.is_json() {
-        // Req 41: stdout holds the JSON object alone, so the note is always stderr there.
-        if let Some(note) = &note {
-            printer.log(note);
-        }
+    if printer.is_json()
+        && let Some(note) = &note
+    {
+        printer.log(note);
     }
 
     Ok(())
 }
 
-/// Reads the project, decides which files the base index owns, and moves them.
 fn run(base: u16, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
     let (config, root) = Context::for_command(CommandId::Finalize, cwd, env)?;
     let inventory = Inventory::scan(&root, &config)?;
@@ -140,8 +124,8 @@ fn run(base: u16, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
             transition,
             finalization,
         } => {
-            // Allocated before the first rename: an exhausted index space is exit 6 with
-            // both files still in their folders (Req 37).
+            // Allocated before the first rename: an exhausted index space is exit 6 with both
+            // files still in their folders.
             let next = id::allocate(&inventory)?;
 
             let migrations = config.migrations_dir(&root);
@@ -158,10 +142,7 @@ fn run(base: u16, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
     }
 }
 
-/// The files of one base index, as Design 4.a and 4.b find them.
-///
-/// The folders are searched by base index, not by file name: the index a file of this
-/// folder carries is `next_id`'s business, the base index is what ties it to `ID`.
+/// Found by base index, not by file name: a file's own index is `next_id`'s business.
 enum Decision {
     Nothing,
     MissingFinalization {
@@ -197,8 +178,7 @@ fn decide(inventory: &Inventory, base: u16) -> Decision {
     }
 }
 
-/// Design 4.c, Req 42: exit 1 until a dedicated code exists, and the message names both
-/// files the run wanted, so the user can see which one is missing.
+/// Exit 1 until a dedicated code exists.
 fn missing_finalization(config: &Config, root: &Path, transition: &Entry) -> Error {
     Error::with_hint(
         ErrorCode::E_ERROR,
@@ -212,8 +192,7 @@ fn missing_finalization(config: &Config, root: &Path, transition: &Entry) -> Err
     )
 }
 
-/// The name the finalization of `transition` must carry (Req 24, A14). Its index is
-/// spelled `NNNN` because `finalize` takes it from `next_id` only at move time.
+/// Spelled `NNNN` because the index comes from `next_id` only at move time (A14).
 fn expected_finalization_name(transition: &Entry) -> String {
     format!(
         "NNNN_finalize_{:04}_{}.sql",
@@ -222,20 +201,16 @@ fn expected_finalization_name(transition: &Entry) -> String {
     )
 }
 
-/// The whole move decided up front: `finalize` allocates before it renames anything, so
-/// an exhausted index space leaves both files in place (Req 37).
 struct Plan {
     base: u16,
     root: PathBuf,
-    /// `migrations/`, the destination of both files.
     migrations: PathBuf,
     transition: Option<Entry>,
     finalization: Entry,
 }
 
 impl Plan {
-    /// The renames in commit order: the finalization first, renamed (Design 4.f), then
-    /// the transition under the name it already has (Design 4.e).
+    /// The finalization is renamed; the transition keeps its name.
     fn moves(&self, next: u16) -> Vec<(PathBuf, PathBuf)> {
         let renamed = MigrationName {
             index: next,
@@ -295,8 +270,8 @@ impl Plan {
     }
 }
 
-/// The folder each file passes through on its way to `migrations/`: a run that dies
-/// halfway leaves the file in a folder nobody scans, never in two places or none.
+/// A run that dies halfway leaves the file in a folder nobody scans, never in two
+/// places or none.
 struct Staging {
     dir: PathBuf,
 }
@@ -313,8 +288,6 @@ impl Staging {
         Ok(Staging { dir })
     }
 
-    /// `rename`s `from` onto `to` through the staging folder, recording the undo so a
-    /// later failure can put the same bytes back on `from` (Req 38).
     fn relocate(&self, root: &Path, from: &Path, to: &Path, undo: &mut Undo) -> Result<()> {
         if to.symlink_metadata().is_ok() {
             return Err(Error::new(
@@ -329,8 +302,8 @@ impl Staging {
         let staged = self.dir.join(to.file_name().unwrap_or_default());
         std::fs::rename(from, &staged).map_err(|source| Error::io(from.display(), source))?;
         std::fs::rename(&staged, to).map_err(|source| {
-            // The staged file holds the original bytes, so it goes back home here and the
-            // undo list keeps describing only the moves that landed.
+            // The staged file holds the original bytes, so it goes home here and the undo list
+            // describes only the moves that landed.
             let _ = std::fs::rename(&staged, from);
             Error::io(to.display(), source)
         })?;
@@ -346,9 +319,7 @@ impl Drop for Staging {
     }
 }
 
-/// One landed move as `(where the file is now, where it belongs)`, in move order.
-/// Rollback walks the list backwards and `rename`s each file home, so the bytes are the
-/// original ones and no half-completed move survives (Req 22, 38).
+/// `(where the file is now, where it belongs)`; rollback walks it backwards.
 #[derive(Default)]
 struct Undo {
     moves: Vec<(PathBuf, PathBuf)>,
@@ -366,7 +337,7 @@ impl Undo {
     }
 }
 
-/// `ID` as the base index it names (A12): `1` and `0001` both mean index 1.
+/// `1` and `0001` both mean index 1 (A12).
 pub(crate) fn base_index(raw: &str) -> Result<u16> {
     match raw.trim().parse::<u16>() {
         Ok(index) if index <= id::MAX_ID => Ok(index),
@@ -452,7 +423,7 @@ mod tests {
         ]);
 
         let Decision::MissingFinalization { transition } = decide(&inv, 1) else {
-            panic!("a transition alone is Design 4.c");
+            panic!("a transition alone is missing its finalization");
         };
         assert_eq!(transition.name.file_name(), TRANSITION);
     }
@@ -488,7 +459,7 @@ mod tests {
             finalization,
         } = decide(&inv, 1)
         else {
-            panic!("Design 4.f does not require a transition");
+            panic!("a finalization does not require a transition");
         };
         assert!(transition.is_none());
         assert_eq!(finalization.name.file_name(), FINALIZATION);
@@ -530,7 +501,7 @@ mod tests {
                 vec![FINALIZATION, "0003_finalize_0001_add_users.sql"],
                 vec![TRANSITION, TRANSITION],
             ],
-            "the finalization moves first and is the only rename (Design 4.e, 4.f)"
+            "the finalization moves first and is the only rename"
         );
     }
 

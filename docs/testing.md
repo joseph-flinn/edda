@@ -92,7 +92,7 @@ EDDA_D1_LIVE=1 EDDA_D1_ACCOUNT_ID=<account> EDDA_D1_DATABASE=<name> \
 
 Its tables carry the process id and are dropped at the end. `e2e_d1` also reads
 `tests/fixtures/blog-drip/` as a fixture: the 2023 prototype's own migration
-files, checked against the `blog-drip-dev` state T700 §9 found (the prototype's table
+files, checked against the `blog-drip-dev` state in §9 of [the D1 API findings](d1-api-findings.md) (the prototype's table
 shape, names stored with `.sql`). Keep those files as they are. The transport alone is
 covered by `cargo test --test d1_http`, and `tests/backend_conformance.rs` runs the
 shared backend assertions for `d1::*` as well. Postgres is a `[future]` backend

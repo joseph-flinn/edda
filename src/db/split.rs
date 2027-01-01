@@ -1,40 +1,27 @@
-//! SQL statement splitter for `-- edda: no-transaction` runs — T204.
-//!
-//! An autocommit migration runs statement by statement (Req 43), so a `.sql` body has
-//! to be cut on every top-level `;` without cutting on a `;` that sits inside a string,
-//! a comment or a `BEGIN ... END` body. Transaction control statements are rejected
-//! because edda, not the migration, owns the transaction boundary.
+//! Cuts on top-level `;` only, never on one inside a string, a comment or a
+//! `BEGIN ... END` body. Transaction control is rejected: edda owns that boundary.
 
 use crate::error::{Error, ErrorCode, Result};
 use std::iter::Peekable;
 use std::str::Chars;
 
-/// Name used in messages by [`split_statements`] when the caller has no file to name.
 const ANONYMOUS_FILE: &str = "<sql>";
 
-/// Keywords that open a transaction in front of `TRANSACTION`.
 const TRANSACTION_START: [&str; 4] = ["START", "DEFERRED", "IMMEDIATE", "EXCLUSIVE"];
 
-/// One statement from a migration body, ready to hand to the backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
-    /// Raw body text, trimmed: leading comments kept, terminating `;` removed.
+    /// Leading comments kept, terminating `;` removed.
     pub text: String,
-    /// 1-based line of the statement's first code character, skipping any leading
-    /// comments, for error messages.
+    /// 1-based line of the first code character, skipping leading comments.
     pub line: usize,
 }
 
-/// Split a migration body into the statements of an autocommit run (Req 43).
-///
-/// The terminator is not part of [`Statement::text`]; everything else, comments
-/// included, is kept verbatim. A body that is empty, whitespace or comments only
-/// yields no statements.
+/// A body that is empty, whitespace or comments only yields no statements.
 pub fn split_statements(sql: &str) -> Result<Vec<Statement>> {
     split_statements_in_file(ANONYMOUS_FILE, sql)
 }
 
-/// [`split_statements`] naming `file` in the transaction-control message.
 pub fn split_statements_in_file(file: &str, sql: &str) -> Result<Vec<Statement>> {
     Scanner {
         file,
@@ -53,9 +40,8 @@ struct Scanner<'a> {
     file: &'a str,
     chars: Peekable<Chars<'a>>,
     out: Vec<Statement>,
-    /// Verbatim text of the statement being read, comments included.
     buf: String,
-    /// Upper-cased code words of that statement; empty means nothing but comments.
+    /// Upper-cased code words; empty means nothing but comments.
     words: Vec<String>,
     line: usize,
     code_line: usize,
@@ -86,8 +72,8 @@ impl Scanner<'_> {
                 _ => self.push_char(c),
             }
         }
-        // A final statement may carry no terminator. An unterminated string or comment
-        // runs to here and is handed on whole: the backend reports the syntax error.
+        // An unterminated string or comment runs to here and is handed on whole: the backend
+        // reports the syntax error.
         self.finish_statement()?;
         Ok(self.out)
     }
@@ -135,9 +121,7 @@ impl Scanner<'_> {
         self.buf.push_str(&word);
     }
 
-    /// `true` when the `BEGIN` just read opens a transaction — `BEGIN;`,
-    /// `BEGIN TRANSACTION;` and the SQLite `BEGIN IMMEDIATE;` family — instead of the
-    /// body of a `CREATE TRIGGER` or `CREATE FUNCTION`.
+    /// Tells `BEGIN;` and `BEGIN IMMEDIATE;` apart from the body of a `CREATE TRIGGER`.
     fn starts_transaction(&self) -> bool {
         let mut probe = self.chars.clone();
         skip_blanks(&mut probe);
@@ -174,8 +158,6 @@ impl Scanner<'_> {
     }
 }
 
-/// Consume a `--` comment, stopping before the newline that ends it. The opening `-` is
-/// already consumed by the caller.
 fn line_comment(chars: &mut Peekable<Chars>) -> (String, usize) {
     let mut text = String::from("--");
     chars.next();
@@ -189,7 +171,6 @@ fn line_comment(chars: &mut Peekable<Chars>) -> (String, usize) {
     (text, 0)
 }
 
-/// Consume a `/* ... */` comment, which may span lines. The opening `/` is already consumed.
 fn block_comment(chars: &mut Peekable<Chars>) -> (String, usize) {
     let mut text = String::from("/*");
     let mut newlines = 0;
@@ -208,8 +189,7 @@ fn block_comment(chars: &mut Peekable<Chars>) -> (String, usize) {
     (text, newlines)
 }
 
-/// Consume a quoted run, where a doubled quote is the quote itself and not the close.
-/// The opening quote is already consumed by the caller.
+/// A doubled quote is the quote itself, not the close.
 fn quoted(chars: &mut Peekable<Chars>, quote: char) -> (String, usize) {
     let mut text = String::new();
     let mut newlines = 0;
@@ -230,8 +210,7 @@ fn quoted(chars: &mut Peekable<Chars>, quote: char) -> (String, usize) {
     (text, newlines)
 }
 
-/// Move a lookahead past whitespace and comments. It discards what it consumes, so it
-/// runs on a clone the scanner keeps for exactly this.
+/// Discards what it consumes, so it runs on a clone of the scanner's iterator.
 fn skip_blanks(chars: &mut Peekable<Chars>) {
     loop {
         let Some(c) = chars.peek().copied() else {
@@ -265,8 +244,7 @@ fn next_word(chars: &mut Peekable<Chars>) -> String {
     word
 }
 
-/// The transaction-control keyword of a statement, judged on code words only so a
-/// commented-out `-- COMMIT;` cannot trip it.
+/// Judged on code words only, so a commented-out `-- COMMIT;` cannot trip it.
 fn transaction_control(words: &[String]) -> Option<&'static str> {
     let first = words.first()?;
     match first.as_str() {
@@ -355,7 +333,6 @@ mod tests {
         let sql = "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET c = 1; END;\nSELECT 2;";
         let got = split(sql);
         assert_eq!(got.len(), 2);
-        // Round-trip proves neither inner `;` was dropped or used as a cut point.
         assert_eq!(
             got[0].text,
             "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET c = 1; END"
@@ -427,8 +404,6 @@ mod tests {
         assert_eq!(texts("SELECT 1;\nSELECT 2"), ["SELECT 1", "SELECT 2"]);
     }
 
-    /// Each shape is one statement carrying a semicolon that is not a terminator.
-    /// Five rounds of these ten make the 50-statement fixture; fixed, no RNG (A24).
     const FIXTURE_SHAPES: [&str; 10] = [
         "INSERT INTO t (id) VALUES (1);",
         "UPDATE t SET note = 'a;b' WHERE id = 1;",

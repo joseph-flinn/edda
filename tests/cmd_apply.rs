@@ -1,9 +1,3 @@
-//! `edda apply` on the happy path (T406; Design 2.a-2.c, Req 10, 25, 43).
-//!
-//! Every project here is a real `edda init` project whose database already holds the
-//! migrations table and the row for `0000_init_migrator`: `apply` exits 4 while that
-//! table is missing (Req 31), so the fixture applies the migrator out of band.
-
 mod common;
 
 use std::path::Path;
@@ -18,8 +12,6 @@ const TABLE: &str = "edda_migrations";
 mod apply {
     use super::*;
 
-    /// Criterion 1: pending migrations run in index order, not in the order their
-    /// files were written, and each one is logged as it commits.
     #[test]
     fn applies_pending_in_index_order() {
         let project = initialised(TABLE);
@@ -56,7 +48,6 @@ mod apply {
         );
     }
 
-    /// Criterion 2: the migration's own DDL reaches the database.
     #[test]
     fn creates_schema_described_by_migration() {
         let project = initialised(TABLE);
@@ -72,8 +63,6 @@ mod apply {
         assert_eq!(columns, ["id", "email"]);
     }
 
-    /// Criterion 3: an applied migration is never run twice, and an idle run is a
-    /// successful, explicit no-op.
     #[test]
     fn is_idempotent() {
         let project = initialised(TABLE);
@@ -88,7 +77,6 @@ mod apply {
         assert_eq!(count(&project.sqlite_path(), TABLE), rows);
     }
 
-    /// Criterion 4: the applied rows, not the index sequence, decide what is next.
     #[test]
     fn stops_at_applied_row_not_at_index_gap() {
         let project = initialised(TABLE);
@@ -108,8 +96,6 @@ mod apply {
         );
     }
 
-    /// Criterion 5 (Req 31): a database without the migrations table is not
-    /// initialized, and nothing of the run is printed first.
     #[test]
     fn missing_migrations_table_exits_4() {
         let project = Project::new();
@@ -126,7 +112,6 @@ mod apply {
         );
     }
 
-    /// Criterion 6 (Req 39): `apply` opens the configured file and never creates it.
     #[test]
     fn bad_db_path_exits_9() {
         let project = Project::with_config(&sqlite_yaml("absent/dev.db"));
@@ -145,7 +130,6 @@ mod apply {
         );
     }
 
-    /// Criterion 7 (A10): a backend `edda` cannot connect to is `E_BACKEND` (9).
     #[test]
     fn unsupported_backend_exits_9() {
         let yaml = "\
@@ -170,8 +154,6 @@ database:
         assert!(stderr_str(&output).contains("postgres"), "{output:?}");
     }
 
-    /// Criterion 8: the configured table is the one written to, and no
-    /// `edda_migrations` table appears beside it.
     #[test]
     fn custom_table_name_is_used() {
         let yaml = "\
@@ -201,7 +183,6 @@ database:
         );
     }
 
-    /// Criterion 9 (A11): SQLite writes `applied_at`; `edda` never leaves it null.
     #[test]
     fn applied_at_is_set_by_the_database() {
         let project = initialised(TABLE);
@@ -218,7 +199,6 @@ database:
         assert!(missing.is_empty(), "rows without applied_at: {missing:?}");
     }
 
-    /// A21: `--json` prints exactly one object and no progress lines.
     #[test]
     fn json_run_prints_one_object() {
         let project = initialised(TABLE);
@@ -236,8 +216,6 @@ database:
     }
 }
 
-/// An initialized project whose database is ready for `edda apply`: the migrator file
-/// `init` wrote has been run, and its row logged.
 fn initialised(table: &str) -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
@@ -262,8 +240,6 @@ fn seed_migrator(project: &Project, table: &str) {
     .expect("log the migrator row");
 }
 
-/// `apply` reads `database.sqlite.path` relative to the project root (A5); the path
-/// only has to be wrong here, not reachable.
 fn sqlite_yaml(path: &str) -> String {
     format!(
         "edda: 1\ndir: .\nmigration_table: edda_migrations\ndatabase:\n  backend: sqlite\n  \
@@ -271,7 +247,6 @@ fn sqlite_yaml(path: &str) -> String {
     )
 }
 
-/// The body of a migration that only creates a table.
 fn table_sql(name: &str) -> String {
     format!("CREATE TABLE {name} (id INTEGER);")
 }

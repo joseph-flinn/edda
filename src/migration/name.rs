@@ -1,9 +1,5 @@
-//! The exact file-name grammar edda owns (Req 9, 21, 23, 24; A1, A3, A6, A13, A14).
-//!
-//! Every name is `{NNNN}_...sql` with a `%04` index, a `[a-z0-9_]+` slug and a
-//! case-insensitive `.sql` extension, so a folder scan and a generated file can never
-//! disagree about what a name means. `transition` and `finalize` are reserved second
-//! tokens: a plain migration may not start its slug with them.
+//! `transition` and `finalize` are reserved second tokens: a plain migration may not
+//! start its slug with them.
 
 use crate::error::{Error, ErrorCode};
 
@@ -20,37 +16,27 @@ const SLUG_EXPECTED: &str = "`slug`, one or more `[a-z0-9_]` characters";
 const TRANSITION_RULE: &str = "a transition index one greater than its base index, \
                                e.g. `0008_transition_0007_add_users.sql`";
 
-/// What a file name denotes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
-    /// `{NNNN}_init_migrator.sql`, the schema of the migrations table itself (A3).
     Migrator,
-    /// `{NNNN}_{slug}.sql`.
     Migration,
-    /// `{NNNN}_transition_{YYYY}_{slug}.sql` with `NNNN == YYYY + 1` (Req 14, 23; A1).
+    /// `{NNNN}_transition_{YYYY}_{slug}.sql` with `NNNN == YYYY + 1` (A1).
     Transition,
-    /// `{NNNN}_finalize_{YYYY}_{slug}.sql` (Req 24; A14).
     Finalization,
 }
 
-/// A parsed migration file name.
-///
-/// The invariant for [`Kind::Transition`] and [`Kind::Finalization`] is that
-/// `base_index` is `Some`; [`MigrationName::parse`] establishes it for every name it
+/// Invariant: `base_index` is `Some` for every transition and finalization `parse`
 /// accepts.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MigrationName {
     pub index: u16,
     pub kind: Kind,
-    /// `YYYY` for a transition or finalization, `None` otherwise.
     pub base_index: Option<u16>,
     pub slug: String,
 }
 
-/// A file name that does not match the grammar.
-///
-/// The message quotes the offending input, so callers can reuse it for either `E_IO`
-/// (a name found while scanning) or `E_USAGE` (a name the user supplied).
+/// The message quotes the input, so callers can report it as `E_IO` (scanned) or
+/// `E_USAGE` (user-supplied).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid migration file name `{found}`: expected {expected}")]
 pub struct NameError {
@@ -66,14 +52,12 @@ impl NameError {
         }
     }
 
-    /// Re-tags this failure with the code the caller's context requires.
     pub fn to_error(self, code: ErrorCode) -> Error {
         Error::new(code, self.to_string())
     }
 }
 
 impl MigrationName {
-    /// Parses a bare file name (never a path): `MigrationName::parse("0007_add_users.sql")`.
     pub fn parse(file_name: &str) -> Result<Self, NameError> {
         let stem = sql_stem(file_name).ok_or_else(|| NameError::new(PATTERNS, file_name))?;
         let (digits, rest) = stem.split_once('_').unwrap_or((stem, ""));
@@ -128,13 +112,11 @@ impl MigrationName {
         })
     }
 
-    /// The index a transition on `base` must carry (Req 14, Design 3.d). The 9999
-    /// ceiling is checked where next_id is computed, not here.
+    /// The 9999 ceiling is checked where `next_id` is computed, not here.
     pub fn next_transition_index(base: u16) -> u16 {
         base + 1
     }
 
-    /// The name without its extension.
     pub fn file_stem(&self) -> String {
         match self.kind {
             Kind::Migrator => format!("{:04}_{INIT_MIGRATOR}", self.index),
@@ -154,7 +136,6 @@ impl MigrationName {
         }
     }
 
-    /// The name on disk, always with the lowercase `.sql` extension.
     pub fn file_name(&self) -> String {
         format!("{}.sql", self.file_stem())
     }
@@ -166,15 +147,12 @@ impl std::fmt::Display for MigrationName {
     }
 }
 
-/// `true` when `file_name` ends in `.sql` regardless of case, and has a non-empty stem
-/// so a bare `.sql` is not treated as a migration (A13, A21).
+/// Case-insensitive, and a bare `.sql` with no stem is not a migration (A13).
 pub fn has_sql_extension(file_name: &str) -> bool {
     sql_stem(file_name).is_some()
 }
 
-/// The name stored in the migrations table: the file name lowercased, extension
-/// included (A6, A13), so `0001_A.SQL` is stored as `0001_a.sql`. A name without a
-/// `.sql` extension is lowercased unchanged.
+/// Lowercased, extension included, so `0001_A.SQL` is stored as `0001_a.sql` (A6, A13).
 pub fn stored_name(file_name: &str) -> String {
     match sql_stem(file_name) {
         Some(stem) => format!("{}.sql", stem.to_lowercase()),
@@ -292,7 +270,6 @@ mod tests {
             assert_eq!(parsed.to_string(), file_name);
         }
 
-        // The extension is case-insensitive, so a scanned `.SQL` renders lowercased.
         assert_eq!(
             parse("0008_transition_0007_add_users.SQL").file_name(),
             "0008_transition_0007_add_users.sql"
@@ -311,7 +288,6 @@ mod tests {
         assert!(super::has_sql_extension("0001_A.sql"));
         assert!(!super::has_sql_extension("0001_a.md"));
         assert!(super::has_sql_extension("0001_a.SQL"));
-        // A bare `.sql` has no stem, so it is not a migration file.
         assert!(!super::has_sql_extension(".sql"));
     }
 

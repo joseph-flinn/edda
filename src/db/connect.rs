@@ -1,6 +1,3 @@
-//! One way for a command to reach its database, whatever `database.backend` says
-//! (T704), so no command names a backend type.
-
 use super::Backend;
 use super::d1::D1Backend;
 use super::d1::http::HttpTransport;
@@ -9,17 +6,14 @@ use crate::config::{self, Config};
 use crate::error::{Error, ErrorCode, Result};
 use std::path::Path;
 
-/// What the command will do with the connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     ReadWrite,
-    /// Change nothing. SQLite enforces it with a read-only handle; D1 has none, so
-    /// there it is the caller's promise to send only reads (A26).
+    /// SQLite enforces this with a read-only handle; D1 has none, so there the caller
+    /// must send only reads (A26).
     ReadOnly,
 }
 
-/// Connect to the configured database. Creates nothing; a backend edda does not
-/// implement is `E_BACKEND` (A10).
 pub fn connect(config: &Config, root: &Path, access: Access) -> Result<Box<dyn Backend>> {
     let table = config.table_name();
     match config.backend() {
@@ -61,7 +55,7 @@ pub fn connect(config: &Config, root: &Path, access: Access) -> Result<Box<dyn B
     }
 }
 
-/// A missing token is the backend refusing us, not a bad config file (Req 39, A27).
+/// A missing token is the backend refusing us, not a config error (A27).
 fn read_token(var: &str) -> Result<String> {
     match std::env::var(var) {
         Ok(token) if !token.trim().is_empty() => Ok(token.trim().to_string()),

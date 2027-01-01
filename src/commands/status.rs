@@ -1,11 +1,3 @@
-//! `edda status` — the local folders compared with the migrations table (Design 6;
-//! Req 31, 36, 39, 41).
-//!
-//! `status` reads everything and changes nothing: it opens the database without
-//! creating a file, and renders the plan of T304 instead of running it. Merely pending
-//! work exits 0 while drift exits 7 (Req 36), and `--fail-on-pending` makes queued work
-//! an error too (A9), so automation can branch on the exit code alone.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -18,12 +10,10 @@ use crate::migration::scan::Inventory;
 use crate::output::{self, Printer};
 use crate::plan::Plan;
 
-/// Headings of the human report, in the order Design 6 prints them.
 const PENDING_MIGRATIONS: &str = "pending migrations:";
 const PENDING_TRANSITIONS: &str = "pending transitions:";
 const DRIFT: &str = "drift (applied but missing locally):";
 
-/// `edda status` — reports the difference between the project and the database.
 pub fn status(args: &StatusArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
@@ -32,9 +22,8 @@ pub fn status(args: &StatusArgs, env: Option<&str>, json: bool) -> Result<()> {
     let report = report_of(&config, &root)?;
     let printer = Printer::stdout(json);
     if let Some(error) = verdict(&report.plan, args.fail_on_pending) {
-        // Drift is the one failure with a report to hand over: the names are the point of
-        // the run, so `--json` gets them beside `error` (`output::error_envelope`).
-        // A human still gets the whole report either way, and `main` prints the object.
+        // Drift is the one failure whose report is the point of the run, so `--json` gets it
+        // beside `error`.
         let error = if error.code == ErrorCode::E_DRIFT {
             error.with_payload(report.payload())
         } else {
@@ -81,8 +70,6 @@ impl Report {
 
         Report { plan, text, json }
     }
-    /// The success object without its `ok`, so a failing run can report the same facts
-    /// beside the error instead of hiding them.
     fn payload(&self) -> Value {
         let mut payload = self.json.clone();
         if let Some(fields) = payload.as_object_mut() {
@@ -92,12 +79,8 @@ impl Report {
     }
 }
 
-/// Reads the folders, then the database, and reports what differs (Design 6.b).
-///
-/// The folders are scanned first because an uninitialized layout is code 4 and a
-/// database that will not open is code 9, and 4 is decided first (A8, A20). An absent
-/// migrations table is reported as the missing table it is and never as an empty set of
-/// applied migrations (Req 31, Design 6.c).
+/// Folders are scanned first: an uninitialized layout (4) outranks a database that will
+/// not open (9) (A8). A missing table is reported as such, never as zero applied rows.
 fn report_of(config: &Config, root: &Path) -> Result<Report> {
     let inventory = Inventory::scan(root, config)?;
     let db = connect(config, root, Access::ReadWrite)?;
@@ -118,8 +101,7 @@ fn report_of(config: &Config, root: &Path) -> Result<Report> {
     Ok(Report::new(plan, &inventory, applied.len()))
 }
 
-/// The exit code the report deserves: drift outranks queued work (A8), and queued work
-/// is only a failure when `--fail-on-pending` asked for one (Req 36, A9).
+/// Drift outranks queued work (A8); queued work fails only with `--fail-on-pending`.
 fn verdict(plan: &Plan, fail_on_pending: bool) -> Option<Error> {
     if !plan.drift.is_empty() {
         let missing = names(&plan.drift, |row| row.name.as_str()).join(", ");
@@ -132,7 +114,6 @@ fn verdict(plan: &Plan, fail_on_pending: bool) -> Option<Error> {
     fail_on_pending.then(|| pending_error(plan)).flatten()
 }
 
-/// `--fail-on-pending`: everything `apply` would run, named in the message (A9).
 fn pending_error(plan: &Plan) -> Option<Error> {
     let queued = names(&plan.migrations, |item| item.name.as_str())
         .into_iter()

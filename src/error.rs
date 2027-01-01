@@ -1,16 +1,10 @@
-//! Error types and the mapping from errors to process exit codes.
-//!
-//! The codes below are the fixed table from Req 26. They are stable and additive
-//! only (Req 27): an existing code is never renumbered or reused, and automation
-//! branches on the code, never on the message text.
+//! The exit codes are stable and additive only: a code is never renumbered or reused,
+//! and automation branches on the code, never on the message text.
 
 use serde_json::{Value, json};
 use std::fmt;
 
-/// A failure `edda` can report, carrying the exit code from the Req 26 table.
-///
-/// Variant names are the stable `error.code` strings, hence the non-camel-case
-/// naming (Req 27).
+/// Variant names are the stable `error.code` strings, hence the naming.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
@@ -37,8 +31,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    /// Every code, ordered by the binding check order of A20:
-    /// usage -> config -> initialization -> backend -> id-space -> I/O -> specific.
+    /// Ordered by the binding check order of A20.
     pub const ALL: [ErrorCode; 10] = [
         ErrorCode::E_ERROR,
         ErrorCode::E_USAGE,
@@ -52,7 +45,6 @@ impl ErrorCode {
         ErrorCode::E_INTERRUPTED,
     ];
 
-    /// The process exit code for this error.
     pub fn as_i32(self) -> i32 {
         match self {
             ErrorCode::E_ERROR => 1,
@@ -68,7 +60,6 @@ impl ErrorCode {
         }
     }
 
-    /// The stable `error.code` string emitted in `--json` output.
     pub fn as_str(self) -> &'static str {
         match self {
             ErrorCode::E_ERROR => "E_ERROR",
@@ -84,15 +75,13 @@ impl ErrorCode {
         }
     }
 
-    /// Reverse of [`ErrorCode::as_str`]. Inherent rather than `str::FromStr` so
-    /// callers get `Option`, the shape the exit-code matrix tests assert on.
+    /// Inherent rather than `FromStr` so callers get `Option`.
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(code: &str) -> Option<ErrorCode> {
         ErrorCode::ALL.into_iter().find(|c| c.as_str() == code)
     }
 }
 
-/// A failure with the message, optional hint and underlying cause behind it.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
@@ -101,13 +90,10 @@ pub struct Error {
     pub hint: Option<String>,
     #[source]
     pub source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
-    /// Extra JSON a failing command reports beside the envelope, merged in by
-    /// [`crate::output::error_envelope`]. It never changes `Display`, the code or the
-    /// exit code, and a command with nothing extra leaves it `None`.
+    /// Extra JSON merged beside the envelope; never changes `Display` or the exit code.
     pub payload: Option<Value>,
 }
 
-/// Result alias for everything that can fail with an [`ErrorCode`].
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
@@ -134,8 +120,6 @@ impl Error {
             ..self
         }
     }
-    /// [`Error::payload`] set on an error that has a report to hand to a machine
-    /// consumer even though it failed.
     pub fn with_payload(self, payload: Value) -> Self {
         Self {
             payload: Some(payload),
@@ -143,7 +127,6 @@ impl Error {
         }
     }
 
-    /// A migrations folder or `.sql` file could not be read or written (Req 8, 38).
     pub fn io(path: impl fmt::Display, source: std::io::Error) -> Self {
         Self::new(
             ErrorCode::E_IO,
@@ -152,7 +135,7 @@ impl Error {
         .with_source(source)
     }
 
-    /// The failing-command object of Req 41; `hint` is absent when there is none.
+    /// `hint` is absent when there is none.
     ///
     /// ```
     /// use edda::error::{ErrorCode, Error};
@@ -190,8 +173,6 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// A process exit code derived from the Req 26 table, so call sites never
-/// hardcode an integer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExitCode(pub ErrorCode);
 
@@ -225,7 +206,7 @@ impl From<&Error> for ExitCode {
 
 impl From<ExitCode> for std::process::ExitCode {
     fn from(code: ExitCode) -> Self {
-        // Invariant: every Req 26 code is below 256, so the narrowing cast is lossless.
+        // Every code is below 256, so the narrowing cast is lossless.
         std::process::ExitCode::from(code.as_i32() as u8)
     }
 }
@@ -330,7 +311,6 @@ mod tests {
         let carried =
             Error::with_hint(E_DRIFT, "x", "h").with_payload(json!({"drift": ["0004_dropped"]}));
         assert_eq!(carried.payload, Some(json!({"drift": ["0004_dropped"]})));
-        // `to_json` stays the plain Req 41 object; merging is `output::error_envelope`.
         assert_eq!(
             carried.to_json(),
             json!({"ok": false, "error": {"code": "E_DRIFT", "message": "x", "hint": "h"}})

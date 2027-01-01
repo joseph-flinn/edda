@@ -1,5 +1,4 @@
-//! A local HTTP server standing in for the Cloudflare D1 API (Tech Note 5), shared by
-//! `d1_http` and `e2e_d1`. One thread, one request per connection, no network.
+//! A local stand-in for the Cloudflare D1 API: one thread, one request per connection.
 
 #![allow(dead_code)]
 
@@ -15,7 +14,6 @@ pub const TOKEN: &str = "stub-secret-token-9f2c";
 pub const DATABASE: &str = "app";
 pub const UUID: &str = "uuid-app";
 
-/// One request as the stub saw it.
 #[derive(Debug, Clone)]
 pub struct Recorded {
     pub method: String,
@@ -53,7 +51,6 @@ pub struct Stub {
 }
 
 impl Stub {
-    /// Serve every request with `handler`, which returns status and JSON body.
     pub fn spawn(handler: impl Fn(&Recorded) -> (u16, String) + Send + 'static) -> Stub {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
         let base = format!("http://{}/client/v4", listener.local_addr().unwrap());
@@ -72,8 +69,7 @@ impl Stub {
         Stub { base, requests }
     }
 
-    /// A D1 API for [`ACCOUNT`]/[`TOKEN`] holding `app` and `app-dev`, whose `app`
-    /// database is `fake`.
+    /// Holds `app` and `app-dev`, so exact-name lookup is exercised; `app` is `fake`.
     pub fn d1(fake: FakeTransport) -> Stub {
         Stub::spawn(move |request| serve_d1(&fake, request))
     }

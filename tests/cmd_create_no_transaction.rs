@@ -1,7 +1,3 @@
-//! `edda create --no-transaction` writes the `-- edda: no-transaction` directive into
-//! every file of the invocation, in the position `edda apply` reads it (T405; Req 43;
-//! Design 3.f, 3.g, 3.h).
-
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -13,15 +9,12 @@ use predicates::Predicate;
 
 const DIRECTIVE: &str = "-- edda: no-transaction";
 
-/// A project `edda init` laid out, so the next index is `0001`.
 fn initialized() -> Project {
     let project = Project::new();
     assert_code(&edda(project.path(), &["init"]), 0);
     project
 }
 
-/// `edda create --json NAME <extra>`, returning the paths it wrote, relative to the
-/// project root.
 fn create(project: &Project, name: &str, extra: &[&str]) -> Vec<PathBuf> {
     let mut argv = vec!["create", "--json", name];
     argv.extend_from_slice(extra);
@@ -59,9 +52,8 @@ fn line(text: &str, number: usize) -> String {
     text.lines().nth(number - 1).unwrap_or_default().to_string()
 }
 
-/// Everything from the blank line that closes the header comment block onward: the SQL
-/// body and the blank line that separates it from the header, and nothing the header is
-/// free to differ in (its timestamp, and the directive line itself).
+/// Everything from the blank line that closes the header on: nothing the header is free
+/// to differ in (its timestamp and the directive line).
 fn body(text: &str) -> &str {
     let mut offset = 0;
     for line in text.lines() {
@@ -87,7 +79,6 @@ fn assert_migration_number_line(text: &str, index: &str) {
     );
 }
 
-/// The trio of Design 3.c/3.d that `create NAME -t -f` writes, relative to the project.
 const TRIO: [&str; 3] = [
     "migrations/0001_add_users.sql",
     "transition_migrations/0002_transition_0001_add_users.sql",
@@ -97,8 +88,6 @@ const TRIO: [&str; 3] = [
 mod no_transaction {
     use super::*;
 
-    /// Criterion 1: line 1 is the migration-number line, line 2 the directive, line 3
-    /// the blank line that ends the comment block (Design 3.g).
     #[test]
     fn places_directive_on_second_line() {
         let project = initialized();
@@ -112,8 +101,6 @@ mod no_transaction {
         assert_eq!(line(&text, 3), "");
     }
 
-    /// Criterion 2: the base and both companions carry the directive on line 2
-    /// (Design 3.f).
     #[test]
     fn applies_to_every_created_file() {
         let project = initialized();
@@ -128,10 +115,6 @@ mod no_transaction {
         }
     }
 
-    /// Criterion 3: the flag only adds the directive line; what follows the header block
-    /// is byte-equal with and without it (Design 3.f: "no effect on the contents of the
-    /// file"). The directive takes a line of its own, so the two files are one line
-    /// apart there and equal everywhere below it.
     #[test]
     fn body_is_unchanged() {
         for extra in [&[][..], &["-t", "-f"][..]] {
@@ -164,8 +147,6 @@ mod no_transaction {
         }
     }
 
-    /// Criterion 4: every file the flag created reports the directive to the parser
-    /// (T303).
     #[test]
     fn round_trips_through_header_parser() {
         let project = initialized();
@@ -181,7 +162,6 @@ mod no_transaction {
         }
     }
 
-    /// Criterion 5: without the flag there is no directive at all (Design 3.h).
     #[test]
     fn absent_by_default() {
         let project = initialized();
@@ -197,8 +177,6 @@ mod no_transaction {
         assert!(!header.no_transaction());
     }
 
-    /// Criterion 6: nothing the template writes reaches the `E_USAGE` unknown-directive
-    /// path of `Header::parse` (Design 3.g).
     #[test]
     fn unknown_directive_never_generated() {
         let err = Header::parse(

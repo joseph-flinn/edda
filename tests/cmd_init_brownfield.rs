@@ -1,5 +1,3 @@
-//! `edda init` on a brownfield project (T401; Design 1.d, 1.f; Req 10-12, 14; A16).
-
 mod common;
 
 use common::{Folder, Project, assert_code, edda, stderr_str};
@@ -19,7 +17,6 @@ fn file_names(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// The `*_init_migrator.sql` file `init` wrote into `migrations/`.
 fn generated(project: &Project) -> String {
     let mut migrators: Vec<String> = file_names(&project.path().join("migrations"))
         .into_iter()
@@ -38,7 +35,6 @@ fn generated(project: &Project) -> String {
     std::fs::read_to_string(path).expect("read the generated migrator")
 }
 
-/// The seed statements of the generated file, in the order the file holds them.
 fn insert_statements(project: &Project) -> Vec<String> {
     generated(project)
         .lines()
@@ -55,8 +51,6 @@ fn assert_migrator_named(project: &Project, expected: &str) {
     );
 }
 
-/// Runs every statement of the generated file against a throwaway database and returns
-/// the rows the migrations table holds afterwards, oldest name first.
 fn apply_generated_file(project: &Project, sql: &str) -> Vec<MigrationRow> {
     let backend = SqliteBackend::create(&project.sqlite_path()).expect("create a temp database");
     backend
@@ -214,7 +208,6 @@ mod init_brownfield {
     }
 }
 
-/// T707: a D1 project whose migrations wrangler applied.
 const D1_YAML: &str =
     "edda: 1\ndatabase: { backend: d1, d1: { account_id: acct, database_name: app } }\n";
 

@@ -1,24 +1,13 @@
-//! Migrations-table SQL templates — T202.
-//!
-//! One source for the schema of Tech Note 1, so the `*_init_migrator.sql` file written
-//! by `edda init` and [`create_migrations_table`] produce the same table (Req 10, 11,
-//! Design 1.d). Seed rows for brownfield import come from [`seed_rows_sql`] (A16).
-//!
-//! [`create_migrations_table`]: crate::db::Backend::create_migrations_table
-
 use crate::db::MigrationRow;
 
-/// A row to seed into the migrations table (A16).
 pub type SeedRow = MigrationRow;
 
-/// The columns edda writes. `applied_at` is left to its column default (A11).
+/// `applied_at` is left to its column default (A11).
 const COLUMNS: &str = "name, is_transition, in_transition_state";
 
-/// `CREATE TABLE IF NOT EXISTS` for the exact Tech Note 1 shape.
-///
-/// `table` is a `Config::migration_table` already matched by the T101 identifier
-/// pattern (`[A-Za-z_][A-Za-z0-9_]*`), which excludes quotes, spaces and separators,
-/// so embedding it cannot inject SQL. Nothing here re-validates it.
+/// `table` has already matched `[A-Za-z_][A-Za-z0-9_]*`, which excludes quotes, spaces
+/// and separators, so embedding it cannot inject SQL. Nothing here re-validates it;
+/// every function below relies on the same invariant.
 pub fn create_table_sql(table: &str) -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (\n    \
@@ -29,11 +18,7 @@ pub fn create_table_sql(table: &str) -> String {
     )
 }
 
-/// One `INSERT OR IGNORE` per row, in slice order, so re-running the file that carries
-/// them is a no-op (A16) and `applied_at` still defaults to `CURRENT_TIMESTAMP` (A11).
-///
-/// `table` carries the same validated-name invariant as [`create_table_sql`]; only the
-/// row values are escaped here.
+/// `INSERT OR IGNORE`, so re-running the file that carries the rows is a no-op (A16).
 pub fn seed_rows_sql(table: &str, rows: &[SeedRow]) -> String {
     rows.iter()
         .map(|row| {
@@ -47,11 +32,8 @@ pub fn seed_rows_sql(table: &str, rows: &[SeedRow]) -> String {
         .collect()
 }
 
-/// Copies the migrations wrangler applied into the migrations table (A29). Wrangler
-/// stores the file name with `.sql` and its original case (T700 §7), so names are only
-/// lowercased (A6, A13). `applied_at` is not copied (A11).
-///
-/// Both tables carry the validated-name invariant of [`create_table_sql`].
+/// Wrangler stores the file name with `.sql` and its original case (D1 findings §7), so
+/// names are only lowercased (A6, A13).
 pub fn import_wrangler_sql(table: &str, wrangler_table: &str) -> String {
     format!(
         "INSERT OR IGNORE INTO {table} ({COLUMNS})\n\
@@ -60,30 +42,20 @@ pub fn import_wrangler_sql(table: &str, wrangler_table: &str) -> String {
     )
 }
 
-/// `1` when the migrations table exists, `0` when it does not. Takes no bind
-/// parameters: the name is embedded under the invariant documented on
-/// [`create_table_sql`].
 pub fn exists_sql(table: &str) -> String {
     format!("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '{table}';")
 }
 
-/// Every applied row, oldest name first. Takes no bind parameters.
 pub fn select_applied_sql(table: &str) -> String {
     format!("SELECT {COLUMNS} FROM {table} ORDER BY name;")
 }
 
-/// Log a migration as applied; a name already present is ignored (Req 9).
-///
-/// Bind `?1` name, `?2` `is_transition`, `?3` `in_transition_state` — the parameter
-/// order of [`Backend::insert_applied`].
-///
-/// [`Backend::insert_applied`]: crate::db::Backend::insert_applied
+/// Binds `?1` name, `?2` `is_transition`, `?3` `in_transition_state`.
 pub fn insert_applied_sql(table: &str) -> String {
     format!("INSERT OR IGNORE INTO {table} ({COLUMNS}) VALUES (?1, ?2, ?3);")
 }
 
-/// Flip `in_transition_state` on one row. Bind `?1` name, `?2` the new value; a name
-/// with no row changes nothing.
+/// Binds `?1` name, `?2` the new value.
 pub fn update_in_transition_state_sql(table: &str) -> String {
     format!("UPDATE {table} SET in_transition_state = ?2 WHERE name = ?1;")
 }

@@ -1,9 +1,3 @@
-//! The `--json` contract of every command (T501; Req 27, Req 41, A20, A21): a failure is
-//! exactly one `{"ok":false,"error":{…}}` object on stdout with its diagnostics on stderr,
-//! a success is one `{"ok":true,…}` object, and neither format ever changes the exit code.
-//! `output_layer.rs` proves the stream discipline of one scenario in depth; this is the
-//! same contract as a table over every code of Req 26.
-
 mod common;
 
 use std::path::Path;
@@ -20,10 +14,7 @@ const CONFIG: &str = "edda: 1\ndatabase: { backend: sqlite, sqlite: { path: ./de
 const SQL: &str = "SELECT 1;\n";
 const TABLE: &str = "edda_migrations";
 
-/// One failing scenario: the command line, the project it runs in, and the code of
-/// Req 26 both formats have to report.
 struct Case {
-    /// What the scenario is, for the assertion messages.
     scenario: &'static str,
     args: &'static [&'static str],
     exit: i32,
@@ -31,7 +22,6 @@ struct Case {
     setup: fn() -> Project,
 }
 
-/// One row per exit code of the Req 26 table a command can reach (Req 27).
 const CASES: &[Case] = &[
     Case {
         scenario: "unknown flag",
@@ -139,7 +129,6 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// `args` plus the `--json` of A21.
 fn json_args<'a>(args: &'a [&'a str]) -> Vec<&'a str> {
     let mut argv = args.to_vec();
     argv.push("--json");
@@ -154,7 +143,6 @@ fn folders(project: Project) -> Project {
     project
 }
 
-/// A project whose `dev.db` holds `applied` rows in the migrations table.
 fn with_table(applied: &[&str]) -> Project {
     let project = folders(Project::with_config(CONFIG));
     let db = SqliteBackend::create(&project.sqlite_path())
@@ -169,14 +157,11 @@ fn with_table(applied: &[&str]) -> Project {
     project
 }
 
-/// A project whose `dev.db` exists but holds no migrations table.
 fn without_table(project: Project) -> Project {
     SqliteBackend::create(&project.sqlite_path()).expect("create the database");
     project
 }
 
-/// Criteria 1, 2, 3 and 4: every failure of every command is one envelope on stdout, its
-/// diagnostics on stderr, and the same exit code with or without `--json`.
 #[test]
 fn every_failure_is_one_envelope_at_the_same_code() {
     for case in CASES {
@@ -259,8 +244,6 @@ fn every_failure_is_one_envelope_at_the_same_code() {
     }
 }
 
-/// Criterion 5: a success carries `ok: true` beside the command payload in every format,
-/// and `version --json` is exactly the A21 object.
 #[test]
 fn success_has_ok_true() {
     let healthy = || {
@@ -269,8 +252,6 @@ fn success_has_ok_true() {
         project
     };
 
-    // `list` prints the three folders (Design 5.a) inside the same envelope as every
-    // other command, so automation parses one shape: `ok` is present on success too.
     let project = healthy();
     let output = edda(project.path(), &["list", "--json"]);
     assert_code(&output, 0);
@@ -313,9 +294,6 @@ fn success_has_ok_true() {
     );
 }
 
-/// Req 41 read with the round 11 ruling: the one object of a failing run may carry the
-/// command's own payload keys, and `ok` and `error` survive beside them. A drifting
-/// `status` is that case — `drift` lists what a consumer has to go and restore.
 #[test]
 fn a_failing_object_may_carry_payload_keys() {
     let drifted = || {
@@ -339,8 +317,7 @@ fn a_failing_object_may_carry_payload_keys() {
     );
     assert_eq!(envelope["drift"][0]["name"], "0004_dropped.sql", "{text}");
     assert_eq!(envelope["applied"], 1, "{text}");
-    // A payload that is not a map would be dropped rather than printed bare, which is
-    // what every other row of `CASES` — an error with nothing to add — prints.
+    // A payload that is not a map is dropped rather than printed bare.
     let plain = edda(Project::new().path(), &["list", "--bogus", "--json"]);
     assert_code(&plain, 2);
     assert_eq!(
@@ -351,8 +328,6 @@ fn a_failing_object_may_carry_payload_keys() {
     );
 }
 
-/// Criterion 6: a failure with nothing to suggest has no `hint` key at all, on either
-/// stream. Usage and I/O errors are the two codes `edda` raises without a hint.
 #[test]
 fn hint_absent_when_none() {
     let project = Project::new();
@@ -389,7 +364,6 @@ fn hint_absent_when_none() {
     assert!(!text.contains("hint"), "stdout: {text}");
 }
 
-/// The flag itself is global: no subcommand rejects `--json` as an unknown flag (A21).
 #[test]
 fn every_subcommand_takes_the_json_flag() {
     for args in [

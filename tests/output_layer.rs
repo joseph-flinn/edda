@@ -1,8 +1,3 @@
-//! The stream discipline of Req 41 / Design 5.a, 6.a end to end (T500): a result is
-//! stdout, a diagnostic is stderr, and a `--json` run holds exactly one JSON document on
-//! stdout whether it succeeded or failed. `src/output.rs` unit-tests the same rules
-//! against buffers; this is the same contract through the real process streams.
-
 mod common;
 
 use std::process::Output;
@@ -23,8 +18,6 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// A project with `edda.yaml` and the three folders, and a `dev.db` whose migrations
-/// table holds `applied` (names of rows applied without a local file).
 fn project_with_table(applied: &[&str]) -> Project {
     let project = with_folders(Project::with_config(CONFIG));
     let db = SqliteBackend::create(&project.sqlite_path())
@@ -38,7 +31,6 @@ fn project_with_table(applied: &[&str]) -> Project {
     project
 }
 
-/// A project whose database file exists but holds no migrations table (Design 6.c).
 fn project_without_table() -> Project {
     let project = with_folders(Project::with_config(CONFIG));
     SqliteBackend::create(&project.sqlite_path()).expect("create the database");
@@ -147,8 +139,6 @@ fn a_warning_is_stderr_under_both_formats() {
     assert!(stderr_str(&json).contains("warning:"), "stderr: {json:?}");
 }
 
-/// A `--json` failure is the `Error::to_json` envelope on stdout and the human message
-/// and hint on stderr, so stdout never mixes a document with prose (Req 41).
 #[test]
 fn a_json_failure_is_the_envelope_alone() {
     let project = project_without_table();
@@ -185,8 +175,6 @@ fn a_text_failure_writes_nothing_to_stdout() {
     assert!(stderr.contains("hint: run `edda init`"), "stderr: {stderr}");
 }
 
-/// Drift is both a report and a failure (Design 6.b): a human keeps the report on
-/// stdout, `--json` trades it for the single `E_DRIFT` object.
 #[test]
 fn a_drift_run_holds_one_stream_contract_per_format() {
     let drifted = || {
