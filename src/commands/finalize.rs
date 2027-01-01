@@ -98,11 +98,11 @@ impl Outcome {
 }
 
 /// `edda finalize` — moves the transition and finalization migration of `ID` (A12).
-pub fn finalize(args: &FinalizeArgs, json: bool) -> Result<()> {
+pub fn finalize(args: &FinalizeArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
     let base = base_index(&args.id)?;
-    let outcome = run(base, &cwd)?;
+    let outcome = run(base, &cwd, env)?;
     let printer = Printer::stdout(json);
 
     let note = outcome.note();
@@ -127,8 +127,8 @@ pub fn finalize(args: &FinalizeArgs, json: bool) -> Result<()> {
 }
 
 /// Reads the project, decides which files the base index owns, and moves them.
-fn run(base: u16, cwd: &Path) -> Result<Outcome> {
-    let (config, root) = Context::for_command(CommandId::Finalize, cwd)?;
+fn run(base: u16, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
+    let (config, root) = Context::for_command(CommandId::Finalize, cwd, env)?;
     let inventory = Inventory::scan(&root, &config)?;
 
     match decide(&inventory, base) {

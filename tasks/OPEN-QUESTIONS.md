@@ -18,7 +18,7 @@ This file is kept only as the record of what was asked and what was chosen.
 | Q7 | `--json` on `version`? | Yes: `{"ok":true,"version":"..."}`, `--json` is global | A21 | T003, T501 |
 | Q8 | `edda apply` when drift exists? | Exit 0; only `status` detects drift | A22 | T604 |
 | Q9 | `list` with a missing migrations folder, given Design 5.c lists only 2/3/8? | Exit 4; Design 5.c read as "never 5, 7 or 9" | A23 | T411 |
-| Q10 | What does `database.d1.dev_suffix` select? (asked 2026-12-31) | A separate remote D1 dev environment, `database_name + dev_suffix`, selected with `--dev` | A26 | T703, T704 |
+| Q10 | How is a separate (e.g. dev) environment selected? (asked 2026-12-31) | Global `--env <ENV>` reads `<ENV>.edda.yaml`, for any backend; `dev_suffix` and `--dev` removed | A26 | T703, T704 |
 | Q11 | Can edda use wrangler's `d1_migrations` table? (asked 2026-12-31) | Import once at `init` (`--import-wrangler`); runtime sharing is `[future]` | A29 | T707 |
 | — | Test-only env hooks used to make Req 34/37/38/40 deterministic | Accepted, env-gated and commented as test-only | A24 | T005, T402, T407, T408, T410, T604 |
 

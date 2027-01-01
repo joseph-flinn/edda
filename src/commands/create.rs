@@ -34,10 +34,10 @@ struct Created {
 }
 
 /// `edda create` — one templated migration, its companions, and the alerts they earn.
-pub fn create(args: &CreateArgs, json: bool) -> Result<()> {
+pub fn create(args: &CreateArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let created = run(args, &cwd)?;
+    let created = run(args, &cwd, env)?;
     let printer = Printer::stdout(json);
 
     let advice = reminders(args);
@@ -60,10 +60,10 @@ pub fn create(args: &CreateArgs, json: bool) -> Result<()> {
 
 /// Resolves the whole invocation, then writes the base migration and the companions it
 /// was asked for, in that order.
-fn run(args: &CreateArgs, cwd: &Path) -> Result<Vec<Created>> {
+fn run(args: &CreateArgs, cwd: &Path, env: Option<&str>) -> Result<Vec<Created>> {
     ensure_finalization_for_transition(args)?;
 
-    let (config, root) = Context::for_command(CommandId::Create, cwd)?;
+    let (config, root) = Context::for_command(CommandId::Create, cwd, env)?;
     let slug = migration_slug(args.name.as_deref())?;
     ensure_folders(&config, &root)?;
 
@@ -359,7 +359,7 @@ mod tests {
 
     /// The relative path of the one file a run wrote.
     fn sole_file(project: &Path, args: &CreateArgs) -> PathBuf {
-        let files = run(args, project).expect("create");
+        let files = run(args, project, None).expect("create");
         assert_eq!(files.len(), 1, "expected a single created file");
         files[0].path.clone()
     }
@@ -468,7 +468,7 @@ mod tests {
         let mut args = args(Some("add_users"));
         args.backend = Some(BackendFlag::Postgres);
 
-        let err = run(&args, project.path()).expect_err("postgres is [future] (A18)");
+        let err = run(&args, project.path(), None).expect_err("postgres is [future] (A18)");
 
         assert_eq!(err.code, ErrorCode::E_BACKEND);
         assert_eq!(
@@ -486,7 +486,7 @@ mod tests {
         )
         .expect("write config");
 
-        let err = run(&args(Some("add_users")), project.path())
+        let err = run(&args(Some("add_users")), project.path(), None)
             .expect_err("no folders means nothing was initialized");
 
         assert_eq!(err.code, ErrorCode::E_NOT_INITIALIZED);
@@ -505,7 +505,7 @@ mod tests {
             Some("add-users"),
             Some("add Users"),
         ] {
-            let err = run(&args(name), project.path())
+            let err = run(&args(name), project.path(), None)
                 .expect_err(&format!("`{name:?}` is a usage error"));
 
             assert_eq!(err.code, ErrorCode::E_USAGE, "{name:?}");
@@ -522,7 +522,7 @@ mod tests {
         let project = initialized();
 
         for name in ["transition_users", "finalize_users", "init_migrator"] {
-            let err = run(&args(Some(name)), project.path())
+            let err = run(&args(Some(name)), project.path(), None)
                 .expect_err("`{name}` names a companion or the migrator");
 
             assert_eq!(err.code, ErrorCode::E_USAGE, "{name}");
@@ -538,7 +538,7 @@ mod tests {
         )
         .expect("write migration");
 
-        let err = run(&args(Some("last_one")), project.path())
+        let err = run(&args(Some("last_one")), project.path(), None)
             .expect_err("next_id would pass 9999 (Req 37)");
 
         assert_eq!(err.code, ErrorCode::E_ID_SPACE_EXHAUSTED);
@@ -560,7 +560,7 @@ mod tests {
         )
         .expect("create blocking directory");
 
-        let err = run(&args(Some("add_users")), project.path())
+        let err = run(&args(Some("add_users")), project.path(), None)
             .expect_err("create never replaces a path");
 
         assert_eq!(err.code, ErrorCode::E_IO);
@@ -593,7 +593,7 @@ mod tests {
     fn finalization_takes_the_index_the_base_just_used_up() {
         let project = initialized();
 
-        let files = run(&companion_args("add_users"), project.path()).expect("-f");
+        let files = run(&companion_args("add_users"), project.path(), None).expect("-f");
 
         assert_eq!(
             files
@@ -613,7 +613,7 @@ mod tests {
         let mut args = companion_args("add_users");
         args.include_transition_migration = true;
 
-        let files = run(&args, project.path()).expect("-t -f");
+        let files = run(&args, project.path(), None).expect("-t -f");
 
         assert_eq!(
             files
@@ -634,7 +634,7 @@ mod tests {
         let mut args = companion_args("add_users");
         args.include_transition_migration = true;
 
-        let files = run(&args, project.path()).expect("-t -f");
+        let files = run(&args, project.path(), None).expect("-t -f");
 
         for file in &files {
             let file_name = file
@@ -676,7 +676,7 @@ mod tests {
         let mut args = args(Some("add_users"));
         args.include_transition_migration = true;
 
-        let err = run(&args, project.path()).expect_err("-t alone is a usage error");
+        let err = run(&args, project.path(), None).expect_err("-t alone is a usage error");
 
         assert_eq!(err.code, ErrorCode::E_USAGE);
         assert!(
@@ -707,8 +707,8 @@ mod tests {
         let mut args = companion_args("add_users");
         args.include_transition_migration = true;
 
-        let err =
-            run(&args, project.path()).expect_err("a companion that cannot be written is E_IO");
+        let err = run(&args, project.path(), None)
+            .expect_err("a companion that cannot be written is E_IO");
 
         assert_eq!(err.code, ErrorCode::E_IO);
         assert_eq!(
@@ -730,8 +730,8 @@ mod tests {
         let mut args = companion_args("y");
         args.include_transition_migration = true;
 
-        let err =
-            run(&args, project.path()).expect_err("the transition of 9999 has no index (Req 37)");
+        let err = run(&args, project.path(), None)
+            .expect_err("the transition of 9999 has no index (Req 37)");
 
         assert_eq!(err.code, ErrorCode::E_ID_SPACE_EXHAUSTED);
         assert_eq!(

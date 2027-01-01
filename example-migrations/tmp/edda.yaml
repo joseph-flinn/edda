@@ -1,0 +1,12 @@
+edda: 1
+dir: .
+migration_table: edda_migrations
+database:
+  backend: sqlite
+  sqlite:
+    path: ./dev.db
+  postgres:
+    url_env: EDDA_DATABASE_URL
+  d1:
+    account_id: ""
+    database_name: ""

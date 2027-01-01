@@ -93,7 +93,7 @@ of what was asked; if a decision changes, change it here and update the tasks it
 | A23 | Design 5.c says `list` may only fail with 2/3/8, but an uninitialized layout must be distinguishable (Q9) | `list` reports a missing migrations folder as exit 4; Design 5.c's "2, 3, 8" is read as "never 5, 7 or 9". (T411) |
 | A24 | Test-only failure/interrupt hooks (`EDDA_TEST_BLOCK_MS`, `EDDA_TEST_FAIL_AFTER`) | Accepted as the deterministic way to test Req 34/37/38/40. Each hook is gated on an env var, commented as test-only (AGENTS rule 3), and never changes behaviour when unset. (T005, T402, T407, T408, T410, T604) |
 | A25 | Req 43 on D1, whose API rejects `BEGIN`/`COMMIT` | A transactional migration and its row are sent as **one** multi-statement `/query` request, which D1 runs atomically; `no-transaction` bodies send one request per statement. Interrupts are checked before the single request, or between statements on the autocommit path. Conditional on T700 confirming atomicity. (T700, T701) |
-| A26 | What `database.d1.dev_suffix` selects (Q10) | A separate remote D1 dev environment: `--dev` on `apply`/`status` targets `database_name + dev_suffix` (e.g. `app-dev`) in the same account. `--dev` with a non-D1 backend or an empty suffix is `E_CONFIG` (3). D1 has no read-only handle, so `--dry-run` guarantees only that no write is sent. (T703, T704) |
+| A26 | How a command selects an environment (Q10) | The global `--env <ENV>` flag reads `<ENV>.edda.yaml` from the project root in place of `edda.yaml`, for every backend and every command that reads config (`init` writes that file). Without `--env` the file is `edda.yaml`. The value must be letters, digits, `_`, `-` and inner `.`; anything else is `E_USAGE` (2). A missing selected file is `E_CONFIG` (3) naming it. Amended 2026-12-31: replaces the D1-only `database.d1.dev_suffix` key and `--dev` flag, which are removed. D1 has no read-only handle, so `--dry-run` guarantees only that no write is sent. (T703, T704) |
 | A27 | D1 API token | Read from the env var named by the optional `database.d1.api_token_env`, default `CLOUDFLARE_API_TOKEN` (in `src/config.rs`). Optional key, so `edda: 1` stays valid. Unset/empty at connect time is `E_BACKEND` (9) naming the variable; the token is never printed. (T702, T703) |
 | A28 | `edda init` on D1 | `init` still never connects (A16, Req 17) and cannot create a D1 database: it must exist (`wrangler d1 create`). A missing database surfaces at `apply`/`status` as `E_BACKEND` (9). (T704) |
 | A29 | Wrangler's `d1_migrations` table (Q11) | Import once, never share: `edda init --import-wrangler[=<table>]` puts an `INSERT OR IGNORE ... SELECT lower(name)` from the wrangler table into the init migrator in place of per-file seed rows for `migrations/`, so only migrations wrangler applied are imported. Sharing the table at runtime is `[future]`; once edda manages a database, `wrangler d1 migrations apply` must not be used on it. (T707) |
@@ -149,7 +149,7 @@ dependency or touching `src/lib.rs`/`Cargo.toml` (T001) must land first.
 | T604 | E2E failure scenarios | T600, T408, T412 | Q |
 | T700 | D1 REST API spike | — | R (solo, first) |
 | T701 | D1 backend over a transport | T700, T205 | S |
-| T703 | D1 config + dev environment | T101, T003 | S |
+| T703 | D1 config + `--env` environments | T101, T003 | S |
 | T705 | `create -d d1` | T403, T405 | S |
 | T702 | D1 HTTP transport | T701 | T |
 | T707 | `init --import-wrangler` | T401, T402, T705 | T |

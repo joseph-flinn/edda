@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::commands;
-use crate::config::{Backend, CommandId, Context};
+use crate::config::{Backend, CommandId, Context, check_env_name};
 use crate::error::{Error, ErrorCode, Result};
 use crate::signal;
 
@@ -47,6 +47,10 @@ pub struct Cli {
     /// Emit machine-readable JSON instead of human-readable output (A21).
     #[arg(long, global = true)]
     pub json: bool,
+
+    /// Read `<ENV>.edda.yaml` instead of `edda.yaml`, for any backend
+    #[arg(long, global = true, value_name = "ENV", value_parser = parse_env)]
+    pub env: Option<String>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -134,6 +138,10 @@ pub struct StatusArgs {
     pub fail_on_pending: bool,
 }
 
+fn parse_env(value: &str) -> std::result::Result<String, String> {
+    check_env_name(value).map(|()| value.to_string())
+}
+
 /// Parse the real argv and run the command it names.
 pub fn run() -> Result<()> {
     run_from(std::env::args_os())
@@ -192,22 +200,23 @@ pub fn dispatch(cli: &Cli) -> Result<()> {
 
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let (config, _root) = Context::for_command(CommandId::from(&cli.command), &cwd)?;
+    let env = cli.env.as_deref();
+    let (config, _root) = Context::for_command(CommandId::from(&cli.command), &cwd, env)?;
 
     match &cli.command {
-        Command::Init(args) => commands::init(args, cli.json),
+        Command::Init(args) => commands::init(args, env, cli.json),
         Command::Create(args) => {
             let backend = config
                 .with_backend_override(args.backend.map(Backend::from))
                 .backend();
             ensure_supported_backend(backend)?;
 
-            commands::create(args, cli.json)
+            commands::create(args, env, cli.json)
         }
-        Command::Apply(args) => commands::apply(args, cli.json),
-        Command::Finalize(args) => commands::finalize(args, cli.json),
-        Command::List => commands::list(cli.json),
-        Command::Status(args) => commands::status(args, cli.json),
+        Command::Apply(args) => commands::apply(args, env, cli.json),
+        Command::Finalize(args) => commands::finalize(args, env, cli.json),
+        Command::List => commands::list(env, cli.json),
+        Command::Status(args) => commands::status(args, env, cli.json),
         Command::Version => commands::version(cli.json),
     }
 }
@@ -347,6 +356,34 @@ mod tests {
                 "`edda {}` lost --json",
                 argv[1..].join(" ")
             );
+        }
+    }
+
+    #[test]
+    fn env_is_accepted_by_every_subcommand() {
+        for argv in [
+            &["edda", "--env", "prod", "init"][..],
+            &["edda", "create", "--env", "prod"][..],
+            &["edda", "apply", "--env", "prod"][..],
+            &["edda", "finalize", "1", "--env", "prod"][..],
+            &["edda", "list", "--env", "prod"][..],
+            &["edda", "status", "--env", "prod"][..],
+        ] {
+            assert_eq!(
+                parsed(argv).env.as_deref(),
+                Some("prod"),
+                "`edda {}` lost --env",
+                argv[1..].join(" ")
+            );
+        }
+        assert_eq!(parsed(&["edda", "list"]).env, None);
+    }
+
+    #[test]
+    fn env_must_name_a_file_in_the_project_root() {
+        for env in ["", "../prod", "a/b", ".hidden", "prod.", "pr od"] {
+            let err = run_failure(&["edda", "list", "--env", env]);
+            assert_eq!(err.code, ErrorCode::E_USAGE, "--env {env:?}");
         }
     }
 

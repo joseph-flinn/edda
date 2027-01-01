@@ -17,12 +17,12 @@ reachable from `apply` and `status`.
 - `Backend::location(&self) -> String`: the file path for SQLite,
   `d1://<database_name>` for D1 (no account id or UUID). Replaces `path()` in command
   error messages.
-- `db::connect(config, root, access, dev) -> Result<Box<dyn Backend>>`:
+- `db::connect(config, root, access) -> Result<Box<dyn Backend>>`:
   - `sqlite` → today's `open` / `open_read_only`;
   - `d1` → reads the token env var, builds `HttpTransport` + `D1Backend`;
   - `postgres` → today's "backend unsupported" `E_BACKEND` (A10).
 - `apply` and `status` call `connect` instead of `ensure_sqlite` + `SqliteBackend`,
-  and pass `--dev` through. The migrations-table check and `E_NOT_INITIALIZED`
+  using the config `--env` selected. The migrations-table check and `E_NOT_INITIALIZED`
   message use `location()`.
 - `--dry-run` on D1 issues read queries only (D1 has no read-only handle; A26 notes
   a read-only token is recommended for CI).

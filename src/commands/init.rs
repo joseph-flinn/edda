@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::cli::InitArgs;
-use crate::config::{CONFIG_FILE, CommandId, Config, Context};
+use crate::config::{CommandId, Config, Context, config_file_name};
 use crate::db::MigrationRow;
 use crate::db::ddl::{self, SeedRow};
 use crate::error::{Error, ErrorCode, Result};
@@ -77,10 +77,10 @@ impl Step {
 }
 
 /// `edda init` — writes the layout and reports each created path (Design 1, A2).
-pub fn init(args: &InitArgs, json: bool) -> Result<()> {
+pub fn init(args: &InitArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let outcome = initialize(args, &cwd)?;
+    let outcome = initialize(args, &cwd, env)?;
     let printer = Printer::stdout(json);
 
     let created: Vec<String> = outcome
@@ -103,11 +103,11 @@ pub fn init(args: &InitArgs, json: bool) -> Result<()> {
 
 /// Writes the layout of Design 1 under `cwd`, returning what was created, relative to
 /// the project root, in creation order.
-fn initialize(args: &InitArgs, cwd: &Path) -> Result<Outcome> {
+fn initialize(args: &InitArgs, cwd: &Path, env: Option<&str>) -> Result<Outcome> {
     // An absent `edda.yaml` is `init`'s own job (Req 31); an existing one that does not
     // load is exit 3 and is never repaired (A15).
-    let (config, root) = Context::for_command(CommandId::Init, cwd)?;
-    plan(&config, args, &root)?.commit()
+    let (config, root) = Context::for_command(CommandId::Init, cwd, env)?;
+    plan(&config, args, &root, &config_file_name(env))?.commit()
 }
 
 /// Reads everything the run needs and decides every path and every byte it will write,
@@ -118,7 +118,7 @@ fn initialize(args: &InitArgs, cwd: &Path) -> Result<Outcome> {
 /// anyway. The folders are scanned with [`Inventory::scan_tolerant`] because creating
 /// them is what `init` is for, so a project that holds only `migrations/` is brownfield
 /// rather than broken.
-fn plan(loaded: &Config, args: &InitArgs, root: &Path) -> Result<Plan> {
+fn plan(loaded: &Config, args: &InitArgs, root: &Path, config_file: &str) -> Result<Plan> {
     if let Some(existing) = find_migrator(loaded, root) {
         return Err(Error::with_hint(
             ErrorCode::E_NOT_INITIALIZED,
@@ -132,7 +132,7 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path) -> Result<Plan> {
 
     // `--dir` overrides `dir` for this run, and is recorded only in a config `init`
     // itself writes: an existing `edda.yaml` is never edited (A15).
-    let writes_config = !root.join(CONFIG_FILE).is_file();
+    let writes_config = !root.join(config_file).is_file();
     let mut config = loaded.clone();
     if let Some(dir) = args.dir.as_deref() {
         let dir = Path::new(dir);
@@ -152,6 +152,7 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path) -> Result<Plan> {
 
     Ok(Plan {
         root: root.to_path_buf(),
+        config_file: PathBuf::from(config_file),
         yaml: writes_config.then(|| config.to_yaml_string()),
         folders: vec![
             config.migrations_dir(root),
@@ -169,6 +170,8 @@ fn plan(loaded: &Config, args: &InitArgs, root: &Path) -> Result<Plan> {
 struct Plan {
     /// The project root: the folder holding `edda.yaml`, and the only place `init` writes.
     root: PathBuf,
+    /// The config file `--env` selects, relative to the project root.
+    config_file: PathBuf,
     /// The `edda.yaml` to write, `None` when the project already has one (A15).
     yaml: Option<String>,
     /// The three layout folders, absolute, in the order `init` reports them.
@@ -202,7 +205,7 @@ impl Plan {
 
     fn write(&self, staging: &Staging, undo: &mut Undo, created: &mut Vec<PathBuf>) -> Result<()> {
         if let Some(yaml) = &self.yaml {
-            self.publish(staging, Path::new(CONFIG_FILE), yaml, undo, created)?;
+            self.publish(staging, &self.config_file, yaml, undo, created)?;
         }
         Step::Yaml.fail_if_requested()?;
 
@@ -375,7 +378,7 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    use crate::config::{FINALIZATION_FOLDER, MIGRATIONS_FOLDER, TRANSITION_FOLDER};
+    use crate::config::{CONFIG_FILE, FINALIZATION_FOLDER, MIGRATIONS_FOLDER, TRANSITION_FOLDER};
     use crate::timestamp;
 
     /// Name of the migrator file of a project with no migrations yet.
@@ -385,7 +388,7 @@ mod tests {
         let args = InitArgs {
             dir: flag.map(PathBuf::from),
         };
-        initialize(&args, dir)
+        initialize(&args, dir, None)
             .expect("init")
             .created
             .iter()
@@ -412,6 +415,17 @@ mod tests {
             std::fs::read_to_string(project.path().join(CONFIG_FILE)).expect("read config"),
             Config::default_for_dir(project.path()).to_yaml_string()
         );
+    }
+
+    #[test]
+    fn env_writes_its_own_config_file() {
+        let project = tempfile::tempdir().expect("temp project");
+        let outcome =
+            initialize(&InitArgs { dir: None }, project.path(), Some("prod")).expect("init");
+
+        assert_eq!(outcome.created[0], Path::new("prod.edda.yaml"));
+        assert!(project.path().join("prod.edda.yaml").is_file());
+        assert!(!project.path().join(CONFIG_FILE).exists());
     }
 
     fn migrator_in(root: &Path, file: &str) -> String {
@@ -475,7 +489,7 @@ mod tests {
         let project = tempfile::tempdir().expect("temp project");
         std::fs::write(project.path().join(CONFIG_FILE), "edda: 99\n").expect("write config");
 
-        let err = initialize(&InitArgs { dir: None }, project.path())
+        let err = initialize(&InitArgs { dir: None }, project.path(), None)
             .expect_err("an unsupported schema version is E_CONFIG");
 
         assert_eq!(err.code, ErrorCode::E_CONFIG);
@@ -490,7 +504,7 @@ mod tests {
         std::fs::create_dir_all(project.path().join(MIGRATIONS_FOLDER).join(GREENFIELD_FILE))
             .expect("occupy the migrator path");
 
-        let err = initialize(&InitArgs { dir: None }, project.path())
+        let err = initialize(&InitArgs { dir: None }, project.path(), None)
             .expect_err("the taken target of the migrator is E_IO");
 
         assert_eq!(err.code, ErrorCode::E_IO);
@@ -562,7 +576,7 @@ mod tests {
             .join(format!("{MIGRATIONS_FOLDER}/0003_init_migrator.sql"));
         std::fs::write(&held, "SELECT 1;\n").expect("write migrator");
 
-        let err = initialize(&InitArgs { dir: None }, project.path())
+        let err = initialize(&InitArgs { dir: None }, project.path(), None)
             .expect_err("an existing migrator stops init");
 
         assert_eq!(err.code, ErrorCode::E_NOT_INITIALIZED);

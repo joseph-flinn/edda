@@ -41,7 +41,6 @@ one already exists, so `init` (T400/T402) has deterministic behaviour to assert.
      d1:
        account_id: ""
        database_name: ""
-       dev_suffix: "-dev"
    ```
 2. Test `config::tests::write_default_creates_file`: after the call the file exists and
    `Config::load` returns a config equal to `default_for_dir` (`Created`).

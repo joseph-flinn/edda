@@ -22,7 +22,7 @@ in exactly one place (Req 19).
     backend: sqlite
     sqlite: { path: ./dev.db }
     postgres: { url_env: EDDA_DATABASE_URL }
-    d1: { account_id: "", database_name: "app", dev_suffix: "-dev" }
+    d1: { account_id: "", database_name: "app" }
   ```
   serde-documented; `edda` field is the schema version (integer, must be `1`).
 - `Config::load(path: &Path) -> Result<Config>` — missing file → `E_CONFIG`; unreadable
@@ -40,8 +40,7 @@ in exactly one place (Req 19).
 1. Test `config::tests::parses_spec_example` loads the exact YAML block from Tech
    Note 6 and asserts `dir == "app"`, `migration_table == "edda_migrations"`,
    `backend == Backend::Sqlite`, `sqlite.path == "./dev.db"`,
-   `postgres.url_env == "EDDA_DATABASE_URL"`, `d1.database_name == "app"`,
-   `d1.dev_suffix == "-dev"`.
+   `postgres.url_env == "EDDA_DATABASE_URL"`, `d1.database_name == "app"`.
 2. Test `config::tests::defaults_when_keys_absent`: YAML with only `edda: 1` and
    `database: {backend: sqlite, sqlite: {path: x.db}}` yields
    `migration_table == "edda_migrations"`, `dir == "."`.

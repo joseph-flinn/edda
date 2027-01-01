@@ -1,0 +1,8 @@
+-- Migration number: 0000        2027-01-01T01:12:30Z
+
+CREATE TABLE IF NOT EXISTS edda_migrations (
+    name TEXT UNIQUE PRIMARY KEY,
+    is_transition BOOLEAN DEFAULT FALSE NOT NULL,
+    in_transition_state BOOLEAN DEFAULT FALSE NOT NULL,
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+);

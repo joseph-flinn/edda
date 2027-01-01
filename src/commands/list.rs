@@ -13,10 +13,10 @@ use crate::output::{self, Printer, Table};
 const NO_MIGRATIONS: &str = "no migrations found";
 
 /// `edda list` — scans the folders and renders them as a table or as JSON (A21).
-pub fn list(json: bool) -> Result<()> {
+pub fn list(env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let (config, root) = Context::for_command(CommandId::List, &cwd)?;
+    let (config, root) = Context::for_command(CommandId::List, &cwd, env)?;
     let inventory = Inventory::scan(&root, &config).map_err(map_scan_error)?;
 
     Printer::stdout(json).result(&list_text(&inventory), output::list_json(&inventory));

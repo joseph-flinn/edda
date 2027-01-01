@@ -49,4 +49,4 @@ and maps every failure to an actionable `E_BACKEND`.
 
 ## Out of scope
 
-Reading the token from the environment (T703), choosing dev vs production (T703).
+Reading the token from the environment (T703), choosing an environment (`--env`, A26).

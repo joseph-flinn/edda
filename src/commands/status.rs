@@ -25,10 +25,10 @@ const PENDING_TRANSITIONS: &str = "pending transitions:";
 const DRIFT: &str = "drift (applied but missing locally):";
 
 /// `edda status` — reports the difference between the project and the database.
-pub fn status(args: &StatusArgs, json: bool) -> Result<()> {
+pub fn status(args: &StatusArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
-    let (config, root) = Context::for_command(CommandId::Status, &cwd)?;
+    let (config, root) = Context::for_command(CommandId::Status, &cwd, env)?;
 
     let report = report_of(&config, &root)?;
     let printer = Printer::stdout(json);

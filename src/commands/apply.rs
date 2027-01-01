@@ -48,8 +48,8 @@ struct Prepared {
 /// database file itself (9), then the migrations table (4), and only then the plan: the
 /// migrations of Design 2.b-2.c, then the transitions of Design 2.e-2.f. `--dry-run` walks
 /// exactly the same steps, because Req 35 gives it the same 4 and 9 as the run it plans.
-fn prepare(cwd: &Path, access: Access) -> Result<Prepared> {
-    let (config, root) = config::Context::for_command(CommandId::Apply, cwd)?;
+fn prepare(cwd: &Path, env: Option<&str>, access: Access) -> Result<Prepared> {
+    let (config, root) = config::Context::for_command(CommandId::Apply, cwd, env)?;
     let backend = connect(&config, &root, access)?;
     let rows = backend.applied_rows()?;
     let plan = Plan::build(&Inventory::scan(&root, &config)?, &rows)?;
@@ -63,24 +63,24 @@ fn prepare(cwd: &Path, access: Access) -> Result<Prepared> {
 }
 
 /// `edda apply` — the dispatcher passes the parsed flags and the `--json` flag (A21).
-pub fn apply(args: &ApplyArgs, json: bool) -> Result<()> {
+pub fn apply(args: &ApplyArgs, env: Option<&str>, json: bool) -> Result<()> {
     let cwd =
         std::env::current_dir().map_err(|source| Error::io("the working directory", source))?;
 
     let printer = Printer::stdout(json);
     if args.dry_run {
-        return dry_run(&cwd, &printer);
+        return dry_run(&cwd, env, &printer);
     }
 
-    let applied = apply_pending(&cwd, &printer)?;
+    let applied = apply_pending(&cwd, env, &printer)?;
     let (human, value) = summary(&applied);
     printer.result(&human, value);
 
     Ok(())
 }
 
-fn apply_pending(cwd: &Path, printer: &Printer) -> Result<Vec<String>> {
-    let prepared = prepare(cwd, Access::Execute)?;
+fn apply_pending(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<Vec<String>> {
+    let prepared = prepare(cwd, env, Access::Execute)?;
     let Prepared {
         config,
         backend,
@@ -122,8 +122,8 @@ fn apply_pending(cwd: &Path, printer: &Printer) -> Result<Vec<String>> {
 /// would execute it, with nothing written — no `run_migration`, no `insert_applied`, no
 /// `set_in_transition_state`. A plan that computed exits 0 however much it queues; the
 /// 4 and 9 of a database it could not read come from [`prepare`], unchanged.
-fn dry_run(cwd: &Path, printer: &Printer) -> Result<()> {
-    let prepared = prepare(cwd, Access::Plan)?;
+fn dry_run(cwd: &Path, env: Option<&str>, printer: &Printer) -> Result<()> {
+    let prepared = prepare(cwd, env, Access::Plan)?;
 
     for planned in &prepared.plan.migrations {
         printer.human(planned_line(planned));

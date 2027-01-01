@@ -13,13 +13,33 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Name of the config file, looked up in the directory the command runs in.
 pub const CONFIG_FILE: &str = "edda.yaml";
 
+/// The config file `--env` selects: `<env>.edda.yaml`, or [`CONFIG_FILE`] without one.
+pub fn config_file_name(env: Option<&str>) -> String {
+    match env {
+        Some(env) => format!("{env}.{CONFIG_FILE}"),
+        None => CONFIG_FILE.to_string(),
+    }
+}
+
+/// Rejects an `--env` value that would not name a file in the project root.
+pub fn check_env_name(env: &str) -> std::result::Result<(), String> {
+    let valid = env
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if env.is_empty() || !valid || env.starts_with('.') || env.ends_with('.') {
+        return Err(format!(
+            "`{env}` is not an environment name: use letters, digits, `_`, `-` and inner `.`"
+        ));
+    }
+    Ok(())
+}
+
 const DEFAULT_DIR: &str = ".";
 /// The default migrations table (Req 19). The one place its name is spelled: backends
 /// take it from here rather than repeating a copy that can drift.
 pub const DEFAULT_MIGRATION_TABLE: &str = "edda_migrations";
 const DEFAULT_SQLITE_PATH: &str = "./dev.db";
 const DEFAULT_POSTGRES_URL_ENV: &str = "EDDA_DATABASE_URL";
-const DEFAULT_D1_DEV_SUFFIX: &str = "-dev";
 
 /// Folders below `dir` that hold each migration type (Design 1.c, A2).
 pub const MIGRATIONS_FOLDER: &str = "migrations";
@@ -108,8 +128,6 @@ pub struct D1 {
     pub account_id: String,
     #[serde(default)]
     pub database_name: String,
-    #[serde(default)]
-    pub dev_suffix: String,
 }
 
 fn default_dir() -> String {
@@ -163,7 +181,6 @@ impl Config {
                 d1: D1 {
                     account_id: String::new(),
                     database_name: String::new(),
-                    dev_suffix: DEFAULT_D1_DEV_SUFFIX.to_string(),
                 },
             },
         }
@@ -191,8 +208,8 @@ impl Config {
     /// one trailing newline.
     ///
     /// Written directly rather than with `serde_yaml_ng::to_string`, whose
-    /// emitter writes `account_id: ''` and an unquoted `dev_suffix: -dev` where
-    /// Tech Note 6 documents the double-quoted forms.
+    /// emitter writes `account_id: ''` where Tech Note 6 documents the
+    /// double-quoted form.
     pub fn to_yaml_string(&self) -> String {
         let db = &self.database;
 
@@ -209,7 +226,6 @@ database:
   d1:
     account_id: {d1_account_id}
     database_name: {d1_database_name}
-    dev_suffix: {d1_dev_suffix}
 "#,
             edda = self.edda,
             dir = yaml_scalar(&self.dir),
@@ -219,7 +235,6 @@ database:
             postgres_url_env = yaml_scalar(&db.postgres.url_env),
             d1_account_id = yaml_scalar(&db.d1.account_id),
             d1_database_name = yaml_scalar(&db.d1.database_name),
-            d1_dev_suffix = yaml_scalar(&db.d1.dev_suffix),
         )
     }
 
@@ -436,12 +451,18 @@ impl Context {
     /// defaults of Design 3.b. `init` does need the file, but it is the command that
     /// creates it, so only an existing one can fail it (Req 31); a broken file is an
     /// error `init` never repairs (A15).
-    pub fn for_command(command: CommandId, cwd: &Path) -> Result<(Config, PathBuf)> {
+    ///
+    /// `env` selects `<env>.edda.yaml` in place of `edda.yaml` (see [`config_file_name`]).
+    pub fn for_command(
+        command: CommandId,
+        cwd: &Path,
+        env: Option<&str>,
+    ) -> Result<(Config, PathBuf)> {
         if !reqs_for(command).needs_config {
             return Ok((Config::default_for_dir(cwd), cwd.to_path_buf()));
         }
 
-        let path = cwd.join(CONFIG_FILE);
+        let path = cwd.join(config_file_name(env));
         if !path.is_file() && command == CommandId::Init {
             // `init` is the command that creates the file, so its absence is not
             // the error of the command whose job is to write it (Req 31).
@@ -460,10 +481,18 @@ fn read_error(path: &Path, source: std::io::Error) -> Error {
         format!("could not read config file `{}`: {source}", path.display())
     };
 
+    let file = path
+        .file_name()
+        .map_or_else(|| CONFIG_FILE.into(), |name| name.to_string_lossy());
+    let init = match file.strip_suffix(&format!(".{CONFIG_FILE}")) {
+        Some(env) => format!("edda --env {env} init"),
+        None => "edda init".to_string(),
+    };
+
     Error::with_hint(
         ErrorCode::E_CONFIG,
         message,
-        "run `edda init` to create edda.yaml",
+        format!("run `{init}` to create {file}"),
     )
     .with_source(source)
 }
@@ -564,7 +593,7 @@ database:
   backend: sqlite
   sqlite: { path: ./dev.db }
   postgres: { url_env: EDDA_DATABASE_URL}
-  d1: { account_id: \"\", database_name: \"app\", dev_suffix: \"-dev\"}
+  d1: { account_id: \"\", database_name: \"app\" }
 ";
 
     fn write_config(dir: &Path, contents: &str) -> PathBuf {
@@ -592,7 +621,6 @@ database:
         assert_eq!(config.database.sqlite.path, "./dev.db");
         assert_eq!(config.database.postgres.url_env, "EDDA_DATABASE_URL");
         assert_eq!(config.database.d1.database_name, "app");
-        assert_eq!(config.database.d1.dev_suffix, "-dev");
     }
 
     #[test]
@@ -680,7 +708,6 @@ database:
         assert_eq!(config.database.postgres.url_env, "EDDA_DATABASE_URL");
         assert_eq!(config.database.d1.account_id, "");
         assert_eq!(config.database.d1.database_name, "");
-        assert_eq!(config.database.d1.dev_suffix, "-dev");
     }
 
     #[test]
@@ -877,7 +904,6 @@ database:
   d1:
     account_id: \"\"
     database_name: \"\"
-    dev_suffix: \"-dev\"
 ";
 
     #[test]
@@ -1009,7 +1035,7 @@ database:
             CommandId::List,
             CommandId::Status,
         ] {
-            let error = Context::for_command(command, dir.path())
+            let error = Context::for_command(command, dir.path(), None)
                 .expect_err(&format!("{command:?} needs edda.yaml"));
 
             assert_eq!(error.code, E_CONFIG, "message: {}", error.message);
@@ -1022,9 +1048,10 @@ database:
         let dir = tempfile::tempdir().unwrap();
 
         for command in [CommandId::Version, CommandId::Help, CommandId::Init] {
-            let (config, root) = Context::for_command(command, dir.path()).unwrap_or_else(|err| {
-                panic!("{command:?} blocked by a missing file: {}", err.message)
-            });
+            let (config, root) =
+                Context::for_command(command, dir.path(), None).unwrap_or_else(|err| {
+                    panic!("{command:?} blocked by a missing file: {}", err.message)
+                });
 
             assert_eq!(config, Config::default_for_dir(dir.path()));
             assert_eq!(root, dir.path());
@@ -1036,10 +1063,59 @@ database:
         let dir = tempfile::tempdir().unwrap();
         let path = write_config(dir.path(), SPEC_YAML);
 
-        let (config, root) = Context::for_command(CommandId::List, dir.path()).unwrap();
+        let (config, root) = Context::for_command(CommandId::List, dir.path(), None).unwrap();
 
         assert_eq!(config, Config::load(&path).unwrap());
         assert_eq!(root, dir.path());
+    }
+
+    #[test]
+    fn env_selects_its_own_config_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write_config(dir.path(), "edda: 2\n");
+        std::fs::write(dir.path().join("prod.edda.yaml"), SPEC_YAML).unwrap();
+
+        let (config, _) = Context::for_command(CommandId::List, dir.path(), Some("prod")).unwrap();
+
+        assert_eq!(
+            config,
+            Config::load(&dir.path().join("prod.edda.yaml")).unwrap()
+        );
+    }
+
+    #[test]
+    fn missing_env_file_is_config_error_naming_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write_config(dir.path(), SPEC_YAML);
+
+        let error = Context::for_command(CommandId::List, dir.path(), Some("prod")).unwrap_err();
+
+        assert_eq!(error.code, E_CONFIG);
+        assert!(
+            error.message.contains("prod.edda.yaml"),
+            "{}",
+            error.message
+        );
+        assert_eq!(
+            error.hint.as_deref(),
+            Some("run `edda --env prod init` to create prod.edda.yaml")
+        );
+    }
+
+    #[test]
+    fn config_file_name_prefixes_the_env() {
+        assert_eq!(config_file_name(None), "edda.yaml");
+        assert_eq!(config_file_name(Some("staging")), "staging.edda.yaml");
+    }
+
+    #[test]
+    fn env_names_are_plain_file_name_parts() {
+        for ok in ["prod", "dev-2", "eu_west", "us.east"] {
+            assert!(check_env_name(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b", ".x", "x.", "a b"] {
+            assert!(check_env_name(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -1048,7 +1124,7 @@ database:
         let dir = tempfile::tempdir().unwrap();
         write_config(dir.path(), "edda: 2\n");
 
-        let error = Context::for_command(CommandId::Init, dir.path()).unwrap_err();
+        let error = Context::for_command(CommandId::Init, dir.path(), None).unwrap_err();
 
         assert_eq!(error.code, E_CONFIG, "message: {}", error.message);
     }
@@ -1060,7 +1136,7 @@ database:
 
         for command in [CommandId::Version, CommandId::Help] {
             assert!(
-                Context::for_command(command, dir.path()).is_ok(),
+                Context::for_command(command, dir.path(), None).is_ok(),
                 "{command:?} must not read edda.yaml"
             );
         }
