@@ -386,3 +386,55 @@ fn live_lifecycle_against_a_throwaway_database() {
         String::from_utf8_lossy(&status.stderr)
     );
 }
+
+/// `blog-drip-dev` as T700 §9 found it: the 2023 prototype's `edda_migrations` (an extra
+/// `id` column, `name` only `UNIQUE`) holding its two files, names stored with `.sql`.
+/// The files are the prototype's own, wrangler-style headers included.
+#[test]
+fn blog_drip_prototype_database_is_up_to_date() {
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("example-migrations/blog-drip/migrations");
+    let fake = FakeTransport::new();
+    let stub = Stub::d1(fake.clone());
+    let project = Project::new(
+        &d1_config(ACCOUNT, DATABASE, "edda_migrations"),
+        &stub.base,
+        Some(TOKEN),
+    );
+    std::fs::create_dir(project.path().join("migrations")).unwrap();
+    std::fs::create_dir(project.path().join("transition_migrations")).unwrap();
+    std::fs::create_dir(project.path().join("finalization_migrations")).unwrap();
+    for file in [MIGRATOR, "0001_create_drip.sql"] {
+        let sql = std::fs::read_to_string(fixture.join(file))
+            .unwrap_or_else(|err| panic!("read fixture `{file}`: {err}"));
+        std::fs::write(project.path().join("migrations").join(file), &sql).unwrap();
+        fake.query(&sql).expect("the prototype's file runs on D1");
+    }
+    fake.query("INSERT INTO edda_migrations (name) VALUES ('0000_init_migrator.sql'), ('0001_create_drip.sql');")
+        .unwrap();
+
+    let status: Value = serde_json::from_str(&project.expect(&["--json", "status"], 0)).unwrap();
+    assert_eq!(status["migrations"], serde_json::json!([]), "{status}");
+    assert_eq!(status["drift"], serde_json::json!([]), "{status}");
+    assert_eq!(status["applied"], 2, "{status}");
+    project.expect(&["status", "--fail-on-pending"], 0);
+    assert_eq!(project.expect(&["apply"], 0), "nothing to apply");
+
+    project.expect(&["create", "add_tags"], 0);
+    project.append(
+        "migrations/0002_add_tags.sql",
+        "ALTER TABLE drip ADD COLUMN author TEXT;",
+    );
+    assert_eq!(
+        project.expect(&["apply"], 0),
+        "applied 0002_add_tags.sql\napplied 1 migration(s)"
+    );
+    assert_eq!(
+        rows(&fake),
+        vec![
+            row(MIGRATOR, false, false),
+            row("0001_create_drip.sql", false, false),
+            row("0002_add_tags.sql", false, false),
+        ]
+    );
+}
